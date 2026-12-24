@@ -1,0 +1,954 @@
+"use client";
+
+import { AlertTriangle, ArrowUpRight, Check, Clock3, Copy, LocateFixed, MapPin, Navigation, Phone, Pill, Search, ShieldCheck, Siren, Truck } from "lucide-react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
+import { searchAddress } from "@/lib/api";
+import { APP_NAME } from "@/lib/brand";
+import type { CityBounds } from "@/lib/geoAnimation";
+import { getRealRoadRoute, type RealRoadAlternative } from "@/lib/realRoadRoute";
+import type { EngineMode, GeocodingResult, NearbyFacilityItem, RouteResult, TrackPayload } from "@/lib/types";
+import type { UserProfile } from "@/lib/types";
+
+interface PatientPanelProps {
+  location: { lat: number; lng: number } | null;
+  locationAccuracyMeters: number | null;
+  liveGpsEnabled: boolean;
+  onLiveGpsEnabledChange: (enabled: boolean) => void;
+  cityBounds: CityBounds | null;
+  originJunctionId: number | null;
+  engineMode: EngineMode;
+  results: NearbyFacilityItem[];
+  loading: boolean;
+  nearbyError: string;
+  snapshotReady: boolean;
+  onLocationChange: (lat: number, lng: number, accuracyMeters?: number) => void;
+  onNearby: (params: {
+    lat: number;
+    lng: number;
+    mode: "emergency" | "non_emergency";
+    bedType?: string;
+    bloodGroup?: string;
+  }) => void;
+  onRoute: (
+    route: RouteResult,
+    facilityName: string,
+    alternate?: RealRoadAlternative | null,
+    via?: string,
+  ) => void;
+  onClearRoute?: () => void;
+  onRequest: (facility: NearbyFacilityItem, options: {
+    bedType?: "ICU_BED" | "GENERAL_BED";
+    bloodGroup?: string;
+    idempotencyKey?: string;
+  }) => Promise<number | null>;
+  dispatch: TrackPayload | null;
+  onCreateSos: (facility: NearbyFacilityItem, idempotencyKey: string) => Promise<TrackPayload>;
+  onCancelDispatch: (requestId: number) => Promise<void>;
+  onStartNewRequest: () => void;
+  onPayment: (status: "PAID_UPI_DEMO" | "PAID_CASH" | "COVERED_FREE") => Promise<void>;
+  onOrderMedicine: (facility: NearbyFacilityItem, itemCode: string) => Promise<number>;
+  signedInUser: UserProfile | null;
+  onUpdatePatientDetails: (details: {
+    patientDisplayName?: string;
+    patientContactPhone?: string;
+    patientGateNote?: string;
+  }) => Promise<void>;
+}
+
+const BLOOD_GROUPS = ["O_NEG", "O_POS", "A_NEG", "A_POS", "B_NEG", "B_POS", "AB_NEG", "AB_POS"];
+const ESCALATION_TIMEOUT_SECONDS = 90;
+
+function formatDuration(minutes: number): string {
+  return minutes < 1 ? "<1 min" : `${Math.round(minutes)} min`;
+}
+
+function formatDistance(distanceKm: number): string {
+  return distanceKm < 1 ? `${Math.round(distanceKm * 1000)} m` : `${distanceKm.toFixed(1)} km`;
+}
+
+function formatLocalTime(value: string | null): string {
+  return value
+    ? new Date(value).toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit", hour12: true })
+    : "—";
+}
+
+function formatElapsed(seconds: number): string {
+  const mins = Math.floor(seconds / 60);
+  const secs = seconds % 60;
+  return `${mins}:${String(secs).padStart(2, "0")}`;
+}
+
+function formatInr(amount: number): string {
+  return new Intl.NumberFormat("en-IN", {
+    style: "currency",
+    currency: "INR",
+    maximumFractionDigits: 0,
+  }).format(amount);
+}
+
+export default function PatientPanel({
+  location,
+  locationAccuracyMeters,
+  liveGpsEnabled,
+  onLiveGpsEnabledChange,
+  cityBounds,
+  originJunctionId,
+  engineMode,
+  results,
+  loading,
+  nearbyError,
+  snapshotReady,
+  onLocationChange,
+  onNearby,
+  onRoute,
+  onClearRoute,
+  onRequest,
+  dispatch,
+  onCreateSos,
+  onCancelDispatch,
+  onStartNewRequest,
+  onPayment,
+  onOrderMedicine,
+  signedInUser,
+  onUpdatePatientDetails,
+}: PatientPanelProps) {
+  const [activeTab, setActiveTab] = useState<"emergency" | "non_emergency">("emergency");
+  const [bedType, setBedType] = useState<"" | "ICU_BED" | "GENERAL_BED">("");
+  const [bloodGroup, setBloodGroup] = useState("");
+  const [address, setAddress] = useState("");
+  const [suggestions, setSuggestions] = useState<GeocodingResult[]>([]);
+  const [searching, setSearching] = useState(false);
+  const [locationMessage, setLocationMessage] = useState("");
+  const [requestingFacility, setRequestingFacility] = useState<string | null>(null);
+  const [requestLinks, setRequestLinks] = useState<Record<string, number>>({});
+  const [requestErrors, setRequestErrors] = useState<Record<string, string>>({});
+  const [showTurns, setShowTurns] = useState<number | null>(null);
+  const [showDetails, setShowDetails] = useState(false);
+  const [medicineItemCode, setMedicineItemCode] = useState("FIRST_AID");
+  const [medicineRequestId, setMedicineRequestId] = useState<number | null>(null);
+  const [medicineError, setMedicineError] = useState("");
+  const [sosError, setSosError] = useState("");
+  const [creatingSos, setCreatingSos] = useState(false);
+  const [cancellingSos, setCancellingSos] = useState(false);
+  const [copyMessage, setCopyMessage] = useState("");
+  const [now, setNow] = useState(() => Date.now());
+  const [paymentBusy, setPaymentBusy] = useState(false);
+  const [paymentError, setPaymentError] = useState("");
+  const [arrivalToast, setArrivalToast] = useState(false);
+  const [demoActionMessage, setDemoActionMessage] = useState("");
+  const [patientDisplayName, setPatientDisplayName] = useState("");
+  const [patientContactPhone, setPatientContactPhone] = useState("");
+  const [patientGateNote, setPatientGateNote] = useState("");
+  const [savingPatientDetails, setSavingPatientDetails] = useState(false);
+  const [patientDetailsMessage, setPatientDetailsMessage] = useState("");
+  const [patientDetailsError, setPatientDetailsError] = useState("");
+  const [holdProgress, setHoldProgress] = useState(0);
+  const [directions, setDirections] = useState<{
+    facilityId: number;
+    route: RouteResult;
+    alternate: RealRoadAlternative | null;
+    source: "dispatch" | "real";
+  } | null>(null);
+  const [routingFacility, setRoutingFacility] = useState<number | null>(null);
+  const lockedRequests = useRef(new Set<string>());
+  const routeRequestRef = useRef(0);
+  const holdTimerRef = useRef<number | null>(null);
+  const holdProgressTimerRef = useRef<number | null>(null);
+  const lastWorkflowStatusRef = useRef<{ requestId: number; status: string } | null>(null);
+  const workflowStatus = dispatch?.workflowStatus ?? dispatch?.status ?? "";
+  const dispatchId = dispatch?.requestId ?? null;
+  const isTrackingFocus = Boolean(dispatch && [
+    "REQUESTED", "ESCALATED", "DECLINED", "ACCEPTED", "DISPATCHED", "ARRIVING",
+    "ARRIVED", "COMPLETED", "PAYMENT_PENDING",
+  ].includes(workflowStatus));
+  const isCompleted = workflowStatus === "COMPLETED";
+
+  useEffect(() => {
+    setPatientDisplayName(dispatch?.patientDisplayName ?? "");
+    setPatientContactPhone(dispatch?.patientContactPhone ?? "");
+    setPatientGateNote(dispatch?.patientGateNote ?? "");
+    setPatientDetailsMessage("");
+    setPatientDetailsError("");
+  }, [dispatch?.requestId]);
+
+  useEffect(() => {
+    routeRequestRef.current += 1;
+    setDirections(null);
+    setShowTurns(null);
+  }, [location]);
+
+  useEffect(() => {
+    if (!location || isTrackingFocus) return;
+    onNearby({
+      lat: location.lat,
+      lng: location.lng,
+      mode: activeTab,
+      ...(activeTab === "emergency" && bedType ? { bedType } : {}),
+      ...(activeTab === "emergency" && bloodGroup ? { bloodGroup } : {}),
+    });
+  }, [location, activeTab, bedType, bloodGroup, onNearby, isTrackingFocus]);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  useEffect(() => {
+    if (dispatchId === null) {
+      lastWorkflowStatusRef.current = null;
+      setArrivalToast(false);
+      return;
+    }
+    const previous = lastWorkflowStatusRef.current;
+    if (workflowStatus === "ARRIVED" &&
+        (previous?.requestId !== dispatchId || previous.status !== "ARRIVED")) {
+      setArrivalToast(true);
+      const timer = window.setTimeout(() => setArrivalToast(false), 6500);
+      lastWorkflowStatusRef.current = { requestId: dispatchId, status: workflowStatus };
+      return () => window.clearTimeout(timer);
+    }
+    lastWorkflowStatusRef.current = { requestId: dispatchId, status: workflowStatus };
+  }, [dispatchId, workflowStatus]);
+
+  const showFacilityRoute = async (facility: NearbyFacilityItem) => {
+    if (showTurns === facility.facilityId) {
+      routeRequestRef.current += 1;
+      setShowTurns(null);
+      setDirections(null);
+      setRoutingFacility(null);
+      onClearRoute?.();
+      return;
+    }
+
+    const requestId = ++routeRequestRef.current;
+    setShowTurns(facility.facilityId);
+    setDirections({ facilityId: facility.facilityId, route: facility.route, alternate: null, source: "dispatch" });
+    onRoute(facility.route, facility.name);
+    if (!location) return;
+
+    setRoutingFacility(facility.facilityId);
+    const result = await getRealRoadRoute(
+      { lat: location.lat, lng: location.lng },
+      { lat: facility.lat, lng: facility.lng },
+    );
+    if (requestId !== routeRequestRef.current) return;
+    setRoutingFacility(null);
+    if (result) {
+      setDirections({
+        facilityId: facility.facilityId,
+        route: result.route,
+        alternate: result.alternate,
+        source: "real",
+      });
+      onRoute(result.route, facility.name, result.alternate, result.via);
+    }
+  };
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const timeout = window.setTimeout(async () => {
+      if (address.trim().length < 3) {
+        setSuggestions([]);
+        setSearching(false);
+        return;
+      }
+      setSearching(true);
+      try {
+        setSuggestions(await searchAddress(address, cityBounds, controller.signal));
+      } catch (error) {
+        if (!(error instanceof DOMException && error.name === "AbortError")) {
+          setSuggestions([]);
+          setLocationMessage("Address search is temporarily unavailable. You can still drop a map pin.");
+        }
+      } finally {
+        if (!controller.signal.aborted) setSearching(false);
+      }
+    }, 350);
+    return () => {
+      window.clearTimeout(timeout);
+      controller.abort();
+    };
+  }, [address, cityBounds]);
+
+  const useMyLocation = () => {
+    setLocationMessage("");
+    if (!navigator.geolocation) {
+      setLocationMessage("Location is not available in this browser.");
+      return;
+    }
+    navigator.geolocation.getCurrentPosition(
+      (position) => {
+        onLocationChange(position.coords.latitude, position.coords.longitude, position.coords.accuracy);
+        setSuggestions([]);
+        setLocationMessage("Using your current location.");
+      },
+      (error) => {
+        const messages: Record<number, string> = {
+          1: "Location permission was denied. Search for an address or click the map.",
+          2: "Your location could not be determined. Try an address or map pin.",
+          3: "Location request timed out. Please try again.",
+        };
+        setLocationMessage(messages[error.code] ?? "Could not read your location.");
+      },
+      { enableHighAccuracy: true, timeout: 10000, maximumAge: 30000 },
+    );
+  };
+
+  const selectSuggestion = (result: GeocodingResult) => {
+    onLocationChange(result.lat, result.lng);
+    setAddress(result.displayName);
+    setSuggestions([]);
+    setLocationMessage("Location selected.");
+  };
+
+  const handleRequest = async (facility: NearbyFacilityItem) => {
+    const key = facility.placeId ?? String(facility.facilityId);
+    if (lockedRequests.current.has(key)) return;
+    lockedRequests.current.add(key);
+    setRequestingFacility(key);
+    setRequestErrors((previous) => ({ ...previous, [key]: "" }));
+    try {
+      const requestId = await onRequest(facility, {
+        ...(bedType ? { bedType } : {}),
+        ...(bloodGroup ? { bloodGroup } : {}),
+      });
+      if (requestId !== null) setRequestLinks((previous) => ({ ...previous, [key]: requestId }));
+    } catch (error) {
+      setRequestErrors((previous) => ({
+        ...previous,
+        [key]: error instanceof Error ? error.message : "The request could not be submitted.",
+      }));
+    } finally {
+      lockedRequests.current.delete(key);
+      setRequestingFacility(null);
+    }
+  };
+
+  const sortedResults = [...results].sort((a, b) => a.route.etaMins - b.route.etaMins);
+  const filteredResults = activeTab === "emergency"
+    ? sortedResults.filter((facility) => facility.facilityType === "HOSPITAL")
+    : sortedResults.filter((facility) => facility.facilityType === "PHARMACY");
+  const sortedHospitals = sortedResults.filter((facility) => facility.facilityType === "HOSPITAL");
+
+  const startSos = async (preferredFacility?: NearbyFacilityItem) => {
+    if (!location || originJunctionId === null || sortedHospitals.length === 0) {
+      setSosError("Choose a location and wait for nearby hospitals before sending SOS.");
+      return;
+    }
+    const target = preferredFacility ?? sortedHospitals.find((facility) => facility.capacityKnown === false) ??
+      sortedHospitals.find((facility) =>
+        (facility.traumaLevel ?? 0) >= 3 && (facility.generalBeds ?? 0) > 0,
+      );
+    if (!target) {
+      setSosError("No nearby hospital currently meets P1 trauma and bed requirements. Call 108 or try again.");
+      return;
+    }
+    setCreatingSos(true);
+    setSosError("");
+    try {
+      const key = typeof crypto !== "undefined" && "randomUUID" in crypto
+        ? `medroute-sos-${crypto.randomUUID()}`
+        : `medroute-sos-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+      await onCreateSos(target, key);
+    } catch (error) {
+      setSosError(error instanceof Error ? error.message : "The emergency request could not be sent.");
+    } finally {
+      setCreatingSos(false);
+    }
+  };
+
+  const beginHold = () => {
+    if (holdTimerRef.current !== null || dispatch || creatingSos) return;
+    const startedAt = Date.now();
+    holdProgressTimerRef.current = window.setInterval(
+      () => setHoldProgress(Math.min(100, (Date.now() - startedAt) / 15)),
+      30,
+    );
+    holdTimerRef.current = window.setTimeout(() => {
+      holdTimerRef.current = null;
+      if (holdProgressTimerRef.current !== null) window.clearInterval(holdProgressTimerRef.current);
+      holdProgressTimerRef.current = null;
+      setHoldProgress(100);
+      startSos();
+    }, 1500);
+  };
+
+  const cancelHold = () => {
+    if (holdTimerRef.current !== null) window.clearTimeout(holdTimerRef.current);
+    if (holdProgressTimerRef.current !== null) window.clearInterval(holdProgressTimerRef.current);
+    holdTimerRef.current = null;
+    holdProgressTimerRef.current = null;
+    setHoldProgress(0);
+  };
+
+  useEffect(() => () => {
+    if (holdTimerRef.current !== null) window.clearTimeout(holdTimerRef.current);
+    if (holdProgressTimerRef.current !== null) window.clearInterval(holdProgressTimerRef.current);
+  }, []);
+
+  const cancelDispatch = async () => {
+    if (!dispatch || cancellingSos) return;
+    setCancellingSos(true);
+    setSosError("");
+    try {
+      await onCancelDispatch(dispatch.requestId);
+    } catch (error) {
+      setSosError(error instanceof Error ? error.message : "The request could not be cancelled.");
+    } finally {
+      setCancellingSos(false);
+    }
+  };
+
+  const copyLiveStatus = async () => {
+    if (!dispatch) return;
+    const text = `${dispatch.hospitalName ?? `${APP_NAME} emergency`} · ${dispatch.status} · ` +
+      `${dispatch.remainingEtaSeconds === null ? "ETA updating" : `${Math.ceil(dispatch.remainingEtaSeconds / 60)} min ETA`} · ` +
+      `${dispatch.remainingDistanceKm === null ? "" : `${dispatch.remainingDistanceKm.toFixed(1)} km away`} · ` +
+      `Request #${dispatch.requestId}`;
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopyMessage("Live status copied.");
+    } catch {
+      setCopyMessage("Could not copy live status on this device.");
+    }
+  };
+
+  const orderMedicine = async (facility: NearbyFacilityItem) => {
+    const key = facility.placeId ?? String(facility.facilityId);
+    setRequestingFacility(key);
+    setMedicineError("");
+    setMedicineRequestId(null);
+    try {
+      setMedicineRequestId(await onOrderMedicine(facility, medicineItemCode));
+    } catch (error) {
+      setMedicineError(error instanceof Error ? error.message : "The medicine order could not be submitted.");
+    } finally {
+      setRequestingFacility(null);
+    }
+  };
+
+  const isWaiting = ["REQUESTED", "ESCALATED", "DECLINED"].includes(workflowStatus);
+  const hasReached = workflowStatus === "ARRIVED";
+  const requestedAt = dispatch?.requestedAt ?? dispatch?.createdAt ?? null;
+  const waitingSeconds = requestedAt
+    ? Math.max(0, Math.floor((now - new Date(requestedAt).getTime()) / 1000))
+    : 0;
+  const escalationAnchor = dispatch?.lastEscalatedAt ?? requestedAt;
+  const escalationElapsedSeconds = escalationAnchor
+    ? Math.max(0, Math.floor((now - new Date(escalationAnchor).getTime()) / 1000))
+    : 0;
+  const escalationSecondsRemaining = Math.max(0, ESCALATION_TIMEOUT_SECONDS - escalationElapsedSeconds);
+  const etaAnchor = dispatch?.dispatchedAt ?? dispatch?.acceptedAt;
+  const baseEtaSeconds = dispatch?.remainingEtaSeconds ?? dispatch?.initialEtaSeconds ?? 0;
+  const etaTime = dispatch?.estimatedArrivalAt ? Date.parse(dispatch.estimatedArrivalAt) : NaN;
+  const etaSeconds = Number.isFinite(etaTime)
+    ? Math.max(0, Math.ceil((etaTime - now) / 1000))
+    : Math.max(0, baseEtaSeconds - (etaAnchor
+      ? Math.floor((now - new Date(etaAnchor).getTime()) / 1000)
+      : 0));
+  const remainingDistance = dispatch?.remainingDistanceKm ?? dispatch?.distanceKm ?? null;
+  const arrivingNow = etaSeconds <= 45 || (remainingDistance !== null && remainingDistance <= 0.25);
+  const tripDistanceKm = dispatch?.distanceKm ?? dispatch?.hospitalDistanceKm ?? 0;
+  const fareBaseInr = dispatch?.demoFareBaseInr ?? 100;
+  const farePerKmInr = dispatch?.demoFarePerKmInr ?? 15;
+  const demoFareTotalInr = dispatch?.demoFareTotalInr ?? Math.round(fareBaseInr + farePerKmInr * tripDistanceKm);
+  const responseSeconds = dispatch?.requestedAt && dispatch.arrivedAt
+    ? Math.max(0, Math.floor((Date.parse(dispatch.arrivedAt) - Date.parse(dispatch.requestedAt)) / 1000))
+    : 0;
+  const paymentStatus = dispatch?.paymentStatus ?? "PENDING";
+  const currentStep = hasReached ? 5
+    : workflowStatus === "ARRIVING" ? 3
+      : workflowStatus === "DISPATCHED" ? 2
+        : ["ACCEPTED"].includes(workflowStatus) ? 1 : 0;
+  const trackingSteps = [
+    { title: "Requested", at: dispatch?.requestedAt ?? null },
+    { title: "Accepted", at: dispatch?.acceptedAt ?? null },
+    { title: "Dispatched", at: dispatch?.dispatchedAt ?? null },
+    { title: "Arriving", at: dispatch?.arrivingAt ?? null },
+    { title: "Reached", at: dispatch?.arrivedAt ?? null },
+  ];
+  const guidance = isCompleted || hasReached
+    ? "Ambulance is here outside. Don't panic — the team is reaching you right now."
+    : etaSeconds > 240
+      ? "Don't panic — help is confirmed and locked on the fastest route. Stay calm and keep your phone nearby."
+      : etaSeconds > 120
+        ? "Your ambulance is moving steadily toward you. Ask someone nearby to keep the entrance or gate clear."
+        : etaSeconds > 60
+          ? "Almost there — just a couple of minutes away. Breathe slowly, help is close."
+          : "Just 1 minute remaining — you're going to be safe. Help is right around the corner, please be ready.";
+
+  const choosePayment = async (status: "PAID_UPI_DEMO" | "PAID_CASH" | "COVERED_FREE") => {
+    if (paymentBusy) return;
+    setPaymentBusy(true);
+    setPaymentError("");
+    try {
+      await onPayment(status);
+    } catch (error) {
+      setPaymentError(error instanceof Error ? error.message : "The demo payment choice could not be saved.");
+    } finally {
+      setPaymentBusy(false);
+    }
+  };
+
+  const showDemoAction = (action: string) => {
+    setDemoActionMessage(`${action} is simulated in this prototype. No external call was placed.`);
+    window.setTimeout(() => setDemoActionMessage(""), 4500);
+  };
+
+  const savePatientDetails = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!dispatch || savingPatientDetails) return;
+    setSavingPatientDetails(true);
+    setPatientDetailsMessage("");
+    setPatientDetailsError("");
+    try {
+      await onUpdatePatientDetails({
+        patientDisplayName,
+        patientContactPhone,
+        patientGateNote,
+      });
+      setPatientDetailsMessage("Details shared with the response desk.");
+    } catch (error) {
+      setPatientDetailsError(error instanceof Error ? error.message : "Patient details could not be saved.");
+    } finally {
+      setSavingPatientDetails(false);
+    }
+  };
+
+  return (
+    <aside className={`patient-panel panel-scroll ${isTrackingFocus ? "patient-panel-tracking" : ""}`}>
+      {arrivalToast && dispatch && (
+        <div className="arrival-toast" role="status" aria-live="polite">
+          <Check size={18} />
+          <span><strong>Ambulance has arrived!</strong><small>Accepted {formatLocalTime(dispatch.acceptedAt)} · Arrived {formatLocalTime(dispatch.arrivedAt)}</small></span>
+        </div>
+      )}
+      {demoActionMessage && <div className="demo-action-toast" role="status">{demoActionMessage}</div>}
+      <div className="panel-heading patient-heading">
+        <div>
+          <span className="eyebrow"><ShieldCheck size={13} /> PATIENT ASSIST</span>
+          <h1>{isTrackingFocus ? "Emergency tracking" : "Find care nearby"}</h1>
+          <p>{isTrackingFocus
+            ? `${dispatch?.hospitalName ?? "Your response team"} · Live updates`
+            : "Road-aware options, ranked by live dispatch ETA."}</p>
+        </div>
+        {isTrackingFocus
+          ? location && <span className="tracking-location-pill"><MapPin size={12} /> {location.lat.toFixed(4)}, {location.lng.toFixed(4)}</span>
+          : <div className="patient-header-actions">
+            <button type="button" className="emergency-108-button" onClick={() => showDemoAction("Call 108")}><Phone size={13} /> Call 108 · Demo</button>
+            <div className="patient-emergency-badge"><Siren size={16} /> 24/7</div>
+          </div>}
+      </div>
+
+      {!isTrackingFocus && <div className="location-tools">
+        <label className="search-field">
+          <Search size={16} />
+          <input
+            value={address}
+            onChange={(event) => setAddress(event.target.value)}
+            placeholder="Search near your location..."
+            aria-label="Search an address"
+          />
+          {searching && <span className="spinner-small" aria-label="Searching" />}
+        </label>
+        {suggestions.length > 0 && (
+          <div className="address-suggestions">
+            {suggestions.map((result, index) => (
+              <button type="button" key={`${result.lat}-${result.lng}-${index}`} onClick={() => selectSuggestion(result)}>
+                <MapPin size={14} /><span>{result.displayName}</span>
+              </button>
+            ))}
+          </div>
+        )}
+        <div className="location-row">
+          <button type="button" className="button button-outline button-location" onClick={useMyLocation}>
+            <LocateFixed size={15} /> Use My Location
+          </button>
+          <button
+            type="button"
+            className={`button button-outline button-location ${liveGpsEnabled ? "gps-toggle-active" : ""}`}
+            aria-pressed={liveGpsEnabled}
+            onClick={() => onLiveGpsEnabledChange(!liveGpsEnabled)}
+          >
+            <LocateFixed size={15} /> {liveGpsEnabled ? "Live GPS on" : "Live GPS"}
+          </button>
+          <span className="location-hint"><MapPin size={12} /> Or click the map to drop a pin</span>
+        </div>
+        {locationMessage && <p className="inline-message" role="status">{locationMessage}</p>}
+        {location && (
+          <p className="coordinate-readout">Selected point · {location.lat.toFixed(5)}, {location.lng.toFixed(5)}</p>
+        )}
+        {location && typeof locationAccuracyMeters === "number" && Number.isFinite(locationAccuracyMeters) && (
+          <p className="accuracy-chip" role="status">
+            {liveGpsEnabled ? "Live GPS" : "Approx"} · ±{locationAccuracyMeters >= 1000
+              ? `${(locationAccuracyMeters / 1000).toFixed(1)} km`
+              : `${Math.round(locationAccuracyMeters)} m`}
+          </p>
+        )}
+      </div>}
+
+      {!isTrackingFocus && <div className="segmented-tabs patient-tabs" role="tablist" aria-label="Care type">
+        <button type="button" role="tab" aria-selected={activeTab === "emergency"} className={activeTab === "emergency" ? "is-active" : ""} onClick={() => setActiveTab("emergency")}>
+          <Siren size={14} /> Emergency · P1/P2
+        </button>
+        <button type="button" role="tab" aria-selected={activeTab === "non_emergency"} className={activeTab === "non_emergency" ? "is-active" : ""} onClick={() => setActiveTab("non_emergency")}>
+          <Pill size={14} /> Order medicines · P4
+        </button>
+      </div>}
+
+      {(activeTab === "emergency" || isTrackingFocus) && (
+        <div className={`sos-launcher ${isTrackingFocus ? "sos-launcher-focus" : ""}`}>
+          {!dispatch ? (
+            <>
+              <button
+                type="button"
+                className="hold-sos-button"
+                disabled={creatingSos || !location || !snapshotReady}
+                onPointerDown={beginHold}
+                onPointerUp={cancelHold}
+                onPointerLeave={cancelHold}
+                onPointerCancel={cancelHold}
+                onContextMenu={(event) => event.preventDefault()}
+                aria-label="Press and hold for one and a half seconds to send an SOS"
+              >
+                <span className="hold-sos-progress" style={{ background: `conic-gradient(#fff ${holdProgress}%, #ffffff50 ${holdProgress}% 100%)` }} />
+                <span><strong>{creatingSos ? "SENDING SOS…" : "HOLD FOR SOS"}</strong><small>{creatingSos ? "Saving request securely" : "1.5 seconds · P1 ambulance"}</small></span>
+              </button>
+              <button type="button" className="emergency-108-button" onClick={() => showDemoAction("Call 108")}><Phone size={13} /> Call 108 · Demo</button>
+              <p className="honesty-line">Your request is saved by {APP_NAME} and stays visible after refresh.</p>
+              <details className="optional-emergency-details" open={showDetails} onToggle={(event) => setShowDetails(event.currentTarget.open)}>
+                <summary>Add details (optional)</summary>
+                <div className="filter-row">
+                  <label className="select-field">
+                    <span>Bed type</span>
+                    <select value={bedType} onChange={(event) => setBedType(event.target.value as "" | "ICU_BED" | "GENERAL_BED")}>
+                      <option value="">Any bed</option>
+                      <option value="ICU_BED">ICU bed</option>
+                      <option value="GENERAL_BED">General bed</option>
+                    </select>
+                  </label>
+                  <label className="select-field">
+                    <span>Blood group</span>
+                    <select value={bloodGroup} onChange={(event) => setBloodGroup(event.target.value)}>
+                      <option value="">Any blood group</option>
+                      {BLOOD_GROUPS.map((group) => <option value={group} key={group}>{group.replace("_", " ")}</option>)}
+                    </select>
+                  </label>
+                </div>
+              </details>
+              {sosError && <p className="field-error" role="alert">{sosError}</p>}
+            </>
+          ) : (
+            <article className="patient-tracking-card" aria-live="polite">
+              <div className={`tracking-status-banner ${hasReached ? "is-arrived" : isWaiting ? "is-waiting" : "is-live"}`}>
+                <span className="tracking-live-dot" />
+                <span>{isCompleted ? "After-care summary" : hasReached ? "Ambulance has arrived" : isWaiting
+                  ? workflowStatus === "DECLINED" ? "Escalating your request" : `Alerting ${dispatch.hospitalName ?? "the nearest hospital"}…`
+                  : workflowStatus === "ARRIVING" ? "ARRIVING NOW" : workflowStatus}</span>
+                <small>#{dispatch.requestId}</small>
+              </div>
+              {signedInUser?.role === "PATIENT" && (
+                <span className="tracking-auth-chip">Signed in as {signedInUser.fullName}</span>
+              )}
+              {!signedInUser && !isCompleted && (
+                <form className="guest-patient-details" onSubmit={(event) => void savePatientDetails(event)}>
+                  <div><strong>Help the crew find you</strong><small>Optional details · never delays dispatch</small></div>
+                  <input aria-label="Your name (optional)" placeholder="Your name (optional)" maxLength={160}
+                    value={patientDisplayName} onChange={(event) => setPatientDisplayName(event.target.value)} />
+                  <input aria-label="Phone (optional)" placeholder="Phone (optional)" maxLength={40}
+                    value={patientContactPhone} onChange={(event) => setPatientContactPhone(event.target.value)} />
+                  <input aria-label="Gate or entrance note (optional)" placeholder="Gate / entrance note (optional)" maxLength={200}
+                    value={patientGateNote} onChange={(event) => setPatientGateNote(event.target.value)} />
+                  <button type="submit" className="button button-outline button-small" disabled={savingPatientDetails}>
+                    {savingPatientDetails ? "Saving…" : "Share details with desk"}
+                  </button>
+                  {patientDetailsMessage && <small role="status">{patientDetailsMessage}</small>}
+                  {patientDetailsError && <small className="field-error" role="alert">{patientDetailsError}</small>}
+                </form>
+              )}
+
+              {isWaiting ? (
+                <div className="tracking-wait-state">
+                  <span className="tracking-radar" aria-hidden="true"><i /><i /><i /></span>
+                  <h2>{workflowStatus === "DECLINED" ? "Finding the next response team" : `Alerting ${dispatch.hospitalName ?? "Hospital Desk"}…`}</h2>
+                  <p>Sent {formatElapsed(waitingSeconds)} ago · {formatLocalTime(requestedAt)}</p>
+                  <p className="tracking-fallback-note">
+                    {workflowStatus === "DECLINED"
+                      ? "Your request has been handed to the Control Room for the next response team."
+                      : <>If unanswered, this request automatically escalates to the next nearest hospital or Control Room in <strong className="tracking-escalation-clock">{escalationSecondsRemaining > 0 ? formatElapsed(escalationSecondsRemaining) : "now"}</strong>.</>}
+                  </p>
+                  <div className="tracking-action-row">
+                    <button type="button" className="button button-outline button-small" disabled={cancellingSos} onClick={() => void cancelDispatch()}>
+                      {cancellingSos ? "Cancelling…" : "Cancel Request"}
+                    </button>
+                    <button type="button" className="button button-danger button-small" onClick={() => showDemoAction("Call 108")}><Phone size={13} /> Call 108 · Demo</button>
+                  </div>
+                </div>
+              ) : isCompleted ? (
+                <div className="tracking-payment-state">
+                  <div className="tracking-arrived-icon"><Check size={25} /></div>
+                  <h2>Demo fare · After-care summary</h2>
+                  <p className="tracking-payment-intro">Emergency dispatch is never blocked by payment.</p>
+                  <div className="tracking-receipt">
+                    <div><span>Hospital</span><strong>{dispatch.hospitalName ?? "Assigned hospital"}</strong></div>
+                    <div><span>Ambulance</span><strong>{dispatch.vehicleNumber ?? dispatch.callSign ?? dispatch.ambulanceType ?? "Response unit"}</strong></div>
+                    <div><span>Distance traveled</span><strong>{formatDistance(tripDistanceKm)}</strong></div>
+                    <div><span>Total response time</span><strong>{formatElapsed(responseSeconds)}</strong></div>
+                    <div><span>Base pickup</span><strong>{formatInr(fareBaseInr)}</strong></div>
+                    <div><span>Distance rate</span><strong>{formatInr(farePerKmInr)} × {tripDistanceKm.toFixed(1)} km</strong></div>
+                    <div className="tracking-receipt-total"><span>Demo Estimate</span><strong>{formatInr(demoFareTotalInr)}</strong></div>
+                  </div>
+                  {paymentStatus === "PENDING" ? (
+                    <div className="tracking-payment-actions">
+                      <button type="button" className="button button-primary" disabled={paymentBusy} onClick={() => void choosePayment("PAID_UPI_DEMO")}>
+                        {paymentBusy ? "Saving…" : "Pay via UPI (Demo)"}
+                      </button>
+                      <button type="button" className="button button-outline" disabled={paymentBusy} onClick={() => void choosePayment("PAID_CASH")}>Paid by Cash</button>
+                      <button type="button" className="button button-outline button-small" disabled={paymentBusy} onClick={() => void choosePayment("COVERED_FREE")}>Free / Govt 108 Coverage</button>
+                    </div>
+                  ) : (
+                    <div className="tracking-payment-complete" role="status">
+                      <Check size={15} /> Payment Completed · {paymentStatus.replace(/_/g, " ")}
+                    </div>
+                  )}
+                  {paymentError && <p className="field-error" role="alert">{paymentError}</p>}
+                  <button type="button" className="button button-primary" onClick={onStartNewRequest}>Start New Request</button>
+                  <button type="button" className="button button-outline button-small" onClick={onStartNewRequest}>Back to Nearby Care</button>
+                </div>
+              ) : hasReached ? (
+                <div className="tracking-arrived-state">
+                  <div className="tracking-arrived-icon"><Check size={25} /></div>
+                  <h2>Ambulance has arrived</h2>
+                  <p>Accepted at {formatLocalTime(dispatch.acceptedAt)} · Arrived at {formatLocalTime(dispatch.arrivedAt)}</p>
+                  <strong>Arrived in {formatElapsed(responseSeconds)}</strong>
+                  <button type="button" className="button button-primary" onClick={onStartNewRequest}>Start New Request</button>
+                  <button type="button" className="button button-outline button-small" onClick={onStartNewRequest}>Back to Nearby Care</button>
+                </div>
+              ) : (
+                <>
+                  <div className="tracking-eta-hero">
+                    <span className="eyebrow"><Truck size={14} /> LIVE AMBULANCE TRACKING</span>
+                    <h2>{arrivingNow ? "Arriving now" : `Arriving in ${Math.ceil(etaSeconds / 60)} min${Math.ceil(etaSeconds / 60) === 1 ? "" : "s"}`}</h2>
+                    {etaSeconds < 600 && !arrivingNow && <strong className="tracking-countdown">{formatElapsed(etaSeconds)}</strong>}
+                    <div className="tracking-meta-row">
+                      <span>Accepted at {formatLocalTime(dispatch.acceptedAt)}</span>
+                      <span>ETA ~{formatLocalTime(dispatch.estimatedArrivalAt)}</span>
+                      {remainingDistance !== null && <span>{formatDistance(remainingDistance)} away</span>}
+                    </div>
+                    {dispatch.trafficSource && (
+                      <div className="tracking-traffic-meta">
+                        <span className={`tracking-traffic-badge ${dispatch.trafficSource === "TOMTOM_LIVE" ? "is-live" : ""}`}>
+                          {dispatch.trafficSource === "TOMTOM_LIVE" ? "LIVE TRAFFIC" : "IST TRAFFIC PROFILE"}
+                        </span>
+                        {typeof dispatch.trafficDelaySeconds === "number" &&
+                          <span>Traffic impact +{Math.max(0, dispatch.trafficDelaySeconds / 60).toFixed(1)} min</span>}
+                        {dispatch.extendedEtaFlag &&
+                          <span>Long-distance response · desk can prioritize a faster unit</span>}
+                        {typeof dispatch.simSpeedMultiplier === "number" && dispatch.simSpeedMultiplier > 1 &&
+                          <span>Demo playback {dispatch.simSpeedMultiplier}×</span>}
+                      </div>
+                    )}
+                  </div>
+                  <div className="tracking-stepper" aria-label="Dispatch progress">
+                    {trackingSteps.map((step, index) => (
+                      <div className={`tracking-step ${index < currentStep ? "is-complete" : ""} ${index === currentStep ? "is-current" : ""}`} key={step.title}>
+                        <span className="tracking-step-marker">{index < currentStep ? <Check size={12} /> : index + 1}</span>
+                        <span className="tracking-step-copy"><strong>{step.title}</strong><small>{step.at ? formatLocalTime(step.at) : "Pending"}</small></span>
+                      </div>
+                    ))}
+                  </div>
+                  <div className="tracking-crew-card">
+                    <div className="tracking-crew-heading">
+                      <div><strong>{dispatch.hospitalName ?? "Assigned hospital"}</strong><span>{dispatch.ambulanceType ?? "Ambulance"} Ambulance · {dispatch.vehicleNumber ?? dispatch.callSign ?? "Unit assigned"}</span></div>
+                      <span className="tracking-unit-badge">{dispatch.ambulanceType ?? "ALS"}</span>
+                    </div>
+                    <div className="tracking-crew-person">
+                      <span className="tracking-avatar">{(dispatch.driverName ?? "DR").split(/\s+/).map((part) => part[0]).join("").slice(0, 2).toUpperCase()}</span>
+                      <div><strong>{dispatch.driverName ?? "Response driver"}</strong><small>Driver</small></div>
+                      {dispatch.driverPhone && dispatch.driverPhone !== "DEMO ONLY" &&
+                        <button type="button" className="button button-outline button-small" onClick={() => showDemoAction("Call Driver")}><Phone size={13} /> Call Driver · Demo</button>}
+                      {dispatch.driverPhone === "DEMO ONLY" &&
+                        <span className="tracking-demo-contact">DEMO ONLY · no calls</span>}
+                    </div>
+                    <div className="tracking-nurse-row"><span>Paramedic / nurse</span><strong>{dispatch.nurseName ?? "On-duty response team"}</strong></div>
+                    <div className="tracking-action-row">
+                      {dispatch.hospitalPhone && <button type="button" className="button button-outline button-small" onClick={() => showDemoAction("Call Hospital Desk")}><Phone size={13} /> Call Hospital Desk · Demo</button>}
+                      <button type="button" className="button button-danger button-small" onClick={() => showDemoAction("Call 108")}><Phone size={13} /> Call 108 · Demo</button>
+                      <button type="button" className="button button-outline button-small" onClick={() => void copyLiveStatus()}><Copy size={13} /> Copy Live Status</button>
+                    </div>
+                    {copyMessage && <small className="tracking-copy-message" role="status">{copyMessage}</small>}
+                  </div>
+                  <p className="tracking-guidance">{guidance}</p>
+                  {["ACCEPTED", "DISPATCHED", "ARRIVING"].includes(workflowStatus) && (
+                    <button type="button" className="button button-outline button-small" disabled={cancellingSos} onClick={() => void cancelDispatch()}>
+                      {cancellingSos ? "Cancelling…" : "Cancel Request"}
+                    </button>
+                  )}
+                  {sosError && <p className="field-error" role="alert">{sosError}</p>}
+                </>
+              )}
+            </article>
+          )}
+        </div>
+      )}
+
+      {!isTrackingFocus && activeTab === "non_emergency" && (
+        <div className="medicine-order-intro">
+          <label className="select-field"><span>Demo medicine basket</span>
+            <select value={medicineItemCode} onChange={(event) => setMedicineItemCode(event.target.value)}>
+              <option value="FIRST_AID">Bandages / first-aid supplies</option>
+              <option value="TRAUMA_KIT">First-aid kit</option>
+              <option value="INSULIN">Insulin · cold-chain delivery</option>
+            </select>
+          </label>
+          <p>Uses a normal delivery rider — emergencies are always prioritized first.</p>
+          {medicineError && <p className="field-error" role="alert">{medicineError}</p>}
+          {medicineRequestId !== null && <a className="tracking-link" href={`/track/${medicineRequestId}`}>Track delivery #{medicineRequestId} <ArrowUpRight size={14} /></a>}
+        </div>
+      )}
+
+      {!isTrackingFocus && <>
+      <div className="results-heading">
+        <div>
+          <h2>{activeTab === "emergency" ? "Nearest hospitals" : "Nearby pharmacies"}</h2>
+          <span>{filteredResults.length} options · sorted by road ETA</span>
+        </div>
+        <button
+          type="button"
+          className="icon-button"
+          title="Refresh nearby results"
+          disabled={!location || loading}
+          onClick={() => location && onNearby({
+            lat: location.lat,
+            lng: location.lng,
+            mode: activeTab,
+            ...(bedType ? { bedType } : {}),
+            ...(bloodGroup ? { bloodGroup } : {}),
+          })}
+        >
+          <RotateCwIcon />
+        </button>
+      </div>
+
+      {loading && <div className="result-loading"><span className="spinner-small" /> Finding facilities by road…</div>}
+      {!loading && nearbyError && (
+        <div className="nearby-fallback-notice" role="status">
+          <span>{nearbyError}</span>
+          <button type="button" className="button button-outline button-small" disabled={!location} onClick={() => location && onNearby({
+            lat: location.lat,
+            lng: location.lng,
+            mode: activeTab,
+            ...(bedType ? { bedType } : {}),
+            ...(bloodGroup ? { bloodGroup } : {}),
+          })}>Retry</button>
+        </div>
+      )}
+      {!loading && !snapshotReady && <div className="empty-panel"><AlertTriangle size={18} /><span>Connect the dispatch service to see live care options.</span></div>}
+      {!loading && snapshotReady && !location && <div className="empty-panel"><MapPin size={18} /><span>Choose your location to find the fastest care options.</span></div>}
+      {!loading && location && filteredResults.length === 0 && (
+        <div className="empty-panel"><MapPin size={18} /><span>No matching facilities were found nearby. Try another location or filters.</span></div>
+      )}
+
+      <div className="facility-list">
+        {filteredResults.map((facility, index) => {
+          const facilityKey = facility.placeId ?? String(facility.facilityId);
+          const requestId = requestLinks[facilityKey];
+          return (
+            <article className={`facility-card ${index === 0 ? "facility-card-fastest" : ""}`} key={facilityKey}>
+              <div className="facility-card-top">
+                <span className={`facility-type-chip facility-chip-${facility.facilityType.toLowerCase()}`}>{facility.facilityType.replace("_", " ")}</span>
+                <span className="eta-chip"><Clock3 size={13} /> {formatDuration(facility.route.etaMins)}</span>
+              </div>
+              <h3>{facility.name}</h3>
+              <p className="facility-subtitle">{facility.address || facility.zone} · {formatDistance(facility.route.distanceKm)} {facility.routeSource === "OSRM" || facility.routeSource === "CITY_GRAPH" || facility.routeSource === "TRAFFIC_ENGINE" ? "by road" : "estimated"}</p>
+              {facility.facilityType === "HOSPITAL" && facility.isStale && facility.capacityKnown !== false && (
+                <div className="stale-warning"><AlertTriangle size={13} /> Capacity data may be out of date</div>
+              )}
+              <div className="facility-facts">
+                {facility.facilityType === "HOSPITAL" && (
+                  facility.capacityKnown === false
+                    ? <span>Capacity not reported by map source</span>
+                    : <>
+                    <span><b>{facility.icuBeds ?? "—"}</b> ICU</span>
+                    <span><b>{facility.generalBeds ?? "—"}</b> general</span>
+                    <span><b>{facility.traumaLevel ?? "—"}</b> trauma</span>
+                  </>
+                )}
+                {facility.capacityKnown !== false &&
+                  (facility.facilityType === "HOSPITAL" || facility.facilityType === "BLOOD_BANK") && (
+                  <span className={facility.bloodAvailable ? "blood-available" : "blood-unavailable"}>
+                    <b>{facility.bloodAvailable ? "●" : "—"}</b>
+                    {facility.facilityType === "BLOOD_BANK"
+                      ? facility.bloodAvailable ? "Blood stock available" : "No reported blood stock"
+                      : facility.bloodAvailable ? "Blood available" : "No requested blood"}
+                  </span>
+                )}
+                {facility.is24x7 && <span><b>24/7</b> open</span>}
+                {facility.phone && <button type="button" className="facility-demo-contact" onClick={() => showDemoAction("Facility contact")}>
+                  <Phone size={12} /> {facility.phone} · Demo
+                </button>}
+              </div>
+              <div className="facility-actions">
+                <button type="button" className="button button-outline button-small" onClick={() => {
+                  void showFacilityRoute(facility);
+                }}>
+                  <Navigation size={14} /> {showTurns === facility.facilityId ? "Hide Directions" : "Show Fastest Route"}
+                </button>
+                {activeTab === "emergency" && (
+                  <button
+                    type="button"
+                    className="button button-sos button-small"
+                    disabled={Boolean(dispatch) || creatingSos}
+                    onClick={() => void startSos(facility)}
+                  >
+                    <Siren size={14} /> Alert this hospital
+                  </button>
+                )}
+                {activeTab === "non_emergency" && (
+                  <button type="button" className="button button-primary button-small" disabled={requestingFacility === facilityKey} onClick={() => void orderMedicine(facility)}>
+                    {requestingFacility === facilityKey ? <span className="spinner-small" /> : <Pill size={14} />} Order P4
+                  </button>
+                )}
+              </div>
+              {showTurns === facility.facilityId && (
+                <div className="turn-list">
+                  {(() => {
+                    const selected = directions?.facilityId === facility.facilityId ? directions : null;
+                    const route = selected?.route ?? facility.route;
+                    return (
+                      <>
+                        <div className="turn-list-title"><Navigation size={13} /> Directions · {route.etaMins.toFixed(1)} min · {route.distanceKm.toFixed(1)} km {selected?.source === "real" ? "· real roads" : "· dispatch estimate"}</div>
+                        {routingFacility === facility.facilityId && <p className="directions-loading">Loading real-road directions…</p>}
+                        {selected?.alternate && (
+                          <p className="directions-alternate">Alternate: {selected.alternate.etaMins.toFixed(1)} min · {selected.alternate.distanceKm.toFixed(1)} km</p>
+                        )}
+                        {route.turns.length > 0
+                          ? route.turns.map((turn, turnIndex) => (
+                      <div className="turn-row" key={`${turn.junctionId}-${turnIndex}`}>
+                        <span>{turnIndex + 1}</span><p>{turn.instructionText}</p><small>{Math.round(turn.distanceMeters)} m</small>
+                      </div>
+                          ))
+                          : <p className="muted-copy">Follow the highlighted route to the facility.</p>}
+                      </>
+                    );
+                  })()}
+                </div>
+              )}
+              {requestId !== undefined && (
+                <a className="tracking-link" href={`/track/${requestId}`}>Track request #{requestId} <ArrowUpRight size={14} /></a>
+              )}
+              {requestErrors[facilityKey] && <p className="field-error" role="alert">{requestErrors[facilityKey]}</p>}
+            </article>
+          );
+        })}
+      </div>
+
+      <p className="panel-footnote">Facility ETAs use the dispatch road graph.</p>
+      </>}
+    </aside>
+  );
+}
+
+function RotateCwIcon() {
+  return <span aria-hidden="true" className="refresh-glyph">↻</span>;
+}

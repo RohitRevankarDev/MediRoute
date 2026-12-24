@@ -1,0 +1,38 @@
+server:
+  port: ${SERVER_PORT:8080}
+
+spring:
+  datasource:
+    url: ${DB_URL}
+    username: ${DB_USERNAME}
+    password: ${DB_PASSWORD}
+    hikari:
+      maximum-pool-size: ${DB_POOL_SIZE:10}
+  sql:
+    init:
+      mode: always
+      schema-locations: classpath:schema.sql
+
+app:
+  city-graph-path: ${CITY_GRAPH_PATH:data/city_graph.json}
+  cors-allowed-origins: ${CORS_ALLOWED_ORIGINS}
+  demo-fleet-enabled: ${MEDROUTE_DEMO_FLEET_ENABLED:false}
+  demo-tools-enabled: ${MEDROUTE_DEMO_TOOLS_ENABLED:false}
+  hospital-response-timeout-seconds: ${MEDROUTE_HOSPITAL_RESPONSE_TIMEOUT_SECONDS:90}
+  demo-drive-duration-seconds: ${MEDROUTE_DEMO_DRIVE_SECONDS:75}
+  arrival-geofence-meters: ${MEDROUTE_ARRIVAL_GEOFENCE_METERS:20}
+  demo-fare-base-inr: ${MEDROUTE_DEMO_FARE_BASE_INR:100}
+  demo-fare-per-km-inr: ${MEDROUTE_DEMO_FARE_PER_KM_INR:15}
+  demo-sim-speed-multiplier: ${DEMO_SIM_SPEED_MULTIPLIER:12}
+  extended-eta-threshold-seconds: ${MEDROUTE_EXTENDED_ETA_THRESHOLD_SECONDS:900}
+  extended-eta-threshold-km: ${MEDROUTE_EXTENDED_ETA_THRESHOLD_KM:8.0}
+  ambulance-speed-factor: ${MEDROUTE_AMBULANCE_SPEED_FACTOR:1.0}
+
+security:
+  jwt:
+    secret: ${JWT_SECRET:}
+  google-client-id: ${GOOGLE_CLIENT_ID:}
+
+traffic:
+  tomtom-api-key: ${TOMTOM_API_KEY:}
+  tiles-enabled: ${TOMTOM_TRAFFIC_TILES_ENABLED:false}

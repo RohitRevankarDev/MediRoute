@@ -1,0 +1,11 @@
+security:
+  jwt:
+    secret: ${JWT_SECRET:medroute-local-dev-jwt-secret-change-before-production}
+
+demo:
+  staff:
+    hospital-email: ${DEMO_HOSPITAL_EMAIL:desk.demo@medroute.local}
+    hospital-password: ${DEMO_HOSPITAL_PASSWORD:MedRoute-Desk-Demo-2026!}
+    hospital-id: ${DEMO_HOSPITAL_ID:}
+    control-email: ${DEMO_CONTROL_EMAIL:control.demo@medroute.local}
+    control-password: ${DEMO_CONTROL_PASSWORD:MedRoute-Control-Demo-2026!}

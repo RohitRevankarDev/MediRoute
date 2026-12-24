@@ -1,0 +1,11 @@
+DROP TABLE IF EXISTS simulation_events;
+DROP TABLE IF EXISTS dispatch_assignments;
+DROP TABLE IF EXISTS resource_holds;
+DROP TABLE IF EXISTS dispatch_requests;
+DROP TABLE IF EXISTS supply_inventory;
+DROP TABLE IF EXISTS supply_hubs;
+DROP TABLE IF EXISTS hospital_capacity;
+DROP TABLE IF EXISTS facilities;
+DROP TABLE IF EXISTS fleet_units;
+DROP TABLE IF EXISTS roads;
+DROP TABLE IF EXISTS junctions;
