@@ -104,6 +104,7 @@ export default function DispatchWorkspace({ initialMode = "patient" }: { initial
   const [connectionMessage, setConnectionMessage] = useState("");
   const [mobilePanelOpen, setMobilePanelOpen] = useState(true);
   const [patientLocation, setPatientLocation] = useState<{ lat: number; lng: number }>(DEFAULT_PATIENT_LOCATION);
+  const [initialLocationReady, setInitialLocationReady] = useState(false);
   const [locationAccuracyMeters, setLocationAccuracyMeters] = useState<number | null>(null);
   const [liveGpsEnabled, setLiveGpsEnabled] = useState(false);
   const [nearbyResults, setNearbyResults] = useState<NearbyFacilityItem[]>([]);
@@ -220,18 +221,28 @@ export default function DispatchWorkspace({ initialMode = "patient" }: { initial
   }, [patientSessionId, refreshPatientDispatch]);
 
   useEffect(() => {
-    if (!navigator.geolocation) return;
+    if (!navigator.geolocation) {
+      setInitialLocationReady(true);
+      return;
+    }
+    const fallbackTimer = window.setTimeout(() => setInitialLocationReady(true), 1800);
     navigator.geolocation.getCurrentPosition(
       (position) => {
+        window.clearTimeout(fallbackTimer);
+        setInitialLocationReady(true);
         setLocationAccuracyMeters(position.coords.accuracy);
         setPatientLocation((current) => {
           if (patientLocationChosenRef.current) return current;
           return { lat: position.coords.latitude, lng: position.coords.longitude };
         });
       },
-      () => undefined,
-      { enableHighAccuracy: true, maximumAge: 5000, timeout: 10000 },
+      () => {
+        window.clearTimeout(fallbackTimer);
+        setInitialLocationReady(true);
+      },
+      { enableHighAccuracy: true, maximumAge: 5000, timeout: 1800 },
     );
+    return () => window.clearTimeout(fallbackTimer);
   }, []);
 
   useEffect(() => {
@@ -248,10 +259,21 @@ export default function DispatchWorkspace({ initialMode = "patient" }: { initial
   }, [liveGpsEnabled]);
 
   useEffect(() => {
+    if (!patientSessionId) return;
+
     let active = true;
     let socket: WebSocket | null = null;
     let retryTimer: number | undefined;
     let retryDelay = 1000;
+
+    const scheduleReconnect = () => {
+      if (!active || retryTimer !== undefined) return;
+      retryTimer = window.setTimeout(() => {
+        retryTimer = undefined;
+        connect();
+      }, retryDelay);
+      retryDelay = Math.min(retryDelay * 2, 15000);
+    };
 
     const connect = () => {
       if (!active) return;
@@ -259,16 +281,18 @@ export default function DispatchWorkspace({ initialMode = "patient" }: { initial
         socket = new WebSocket(getLiveWebSocketUrl());
       } catch {
         setConnection((current) => current === "online" ? "offline" : current);
-        retryTimer = window.setTimeout(connect, retryDelay);
-        retryDelay = Math.min(retryDelay * 2, 15000);
+        scheduleReconnect();
         return;
       }
-      socket.onopen = () => {
+      const currentSocket = socket;
+      currentSocket.onopen = () => {
+        if (!active || socket !== currentSocket) return;
         retryDelay = 1000;
         void refreshHealth();
         void refreshState();
       };
-      socket.onmessage = (event) => {
+      currentSocket.onmessage = (event) => {
+        if (!active || socket !== currentSocket) return;
         try {
           const message = JSON.parse(String(event.data)) as WebSocketEnvelope<unknown>;
           if (message.type === "state_snapshot") {
@@ -296,12 +320,13 @@ export default function DispatchWorkspace({ initialMode = "patient" }: { initial
           setUiError("A live update could not be decoded.");
         }
       };
-      socket.onerror = () => socket?.close();
-      socket.onclose = () => {
-        if (!active) return;
+      currentSocket.onerror = () => {
+        // Browsers follow an error with close; reconnect from that single event.
+      };
+      currentSocket.onclose = () => {
+        if (!active || socket !== currentSocket) return;
         setConnection((current) => current === "online" ? "offline" : current);
-        retryTimer = window.setTimeout(connect, retryDelay);
-        retryDelay = Math.min(retryDelay * 2, 15000);
+        scheduleReconnect();
       };
     };
 
@@ -339,7 +364,7 @@ export default function DispatchWorkspace({ initialMode = "patient" }: { initial
         : ["HOSPITAL", "CLINIC", "PHARMACY", "BLOOD_BANK"];
       const [backendResponse, placesResponse] = await Promise.allSettled([
         api.nearby({ ...params, signal: controller.signal }),
-        getNearbyRealPlaces(params.lat, params.lng, params.mode),
+        getNearbyRealPlaces(params.lat, params.lng, params.mode, controller.signal),
       ]);
       if (controller.signal.aborted) return;
       const backendResults = backendResponse.status === "fulfilled"
@@ -424,8 +449,10 @@ export default function DispatchWorkspace({ initialMode = "patient" }: { initial
       });
       if (realResults.length > 0) {
         setNearbyResults(realResults.sort((a, b) => a.route.etaMins - b.route.etaMins));
-        setNearbyError(realResults.some((item) => item.routeSource === "STRAIGHT_LINE")
-          ? "Road routing is unavailable for some hospitals. Showing straight-line ETA estimates."
+        setNearbyError(selectedSource === "DEMO_FALLBACK"
+          ? "Showing Hubballi–Dharwad demo fallback locations. Hospital availability and capacity are not live."
+          : realResults.some((item) => item.routeSource === "STRAIGHT_LINE")
+            ? "Road routing is unavailable for some hospitals. Showing straight-line ETA estimates."
           : selectedSource === "CACHE" ? "Showing saved nearby hospital locations; refresh to check for updates." : "");
       } else {
         const fallback = backendResults.length > 0
@@ -935,6 +962,7 @@ export default function DispatchWorkspace({ initialMode = "patient" }: { initial
           {mode === "patient" ? (
             <PatientPanel
               location={patientLocation}
+              nearbyEnabled={initialLocationReady}
               locationAccuracyMeters={locationAccuracyMeters}
               liveGpsEnabled={liveGpsEnabled}
               onLiveGpsEnabledChange={setLiveGpsEnabled}

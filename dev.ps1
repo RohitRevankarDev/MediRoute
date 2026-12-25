@@ -50,7 +50,7 @@ foreach ($service in $mysqlServices) {
     }
 }
 
-foreach ($port in @(8080, 3000)) {
+foreach ($port in @(8000, 3000)) {
     $listenerLines = @(netstat.exe -ano -p tcp | Where-Object {
         $_ -match "^\s*TCP\s+\S+:$port\s+\S+\s+LISTENING\s+(\d+)\s*$"
     })
@@ -62,7 +62,8 @@ foreach ($port in @(8080, 3000)) {
                 }
             }
         ) | Select-Object -Unique
-        Write-Host "Warning: port $port is already in use by PID(s): $($processIds -join ', ')." -ForegroundColor Yellow
+        Write-Host "Port $port is already in use by PID(s): $($processIds -join ', '). Stop the conflicting process and retry." -ForegroundColor Red
+        exit 1
     }
 }
 
@@ -126,39 +127,86 @@ $backendLines = @(
 $encodedBackendCommand = [Convert]::ToBase64String(
     [Text.Encoding]::Unicode.GetBytes(($backendLines -join "`r`n"))
 )
-Start-Process -FilePath $powerShellCommand.Source -ArgumentList @(
+$backendProcess = Start-Process -FilePath $powerShellCommand.Source -ArgumentList @(
     "-NoExit",
     "-ExecutionPolicy",
     "Bypass",
     "-EncodedCommand",
     $encodedBackendCommand
-) | Out-Null
+) -PassThru
+
+$backendReady = $false
+$backendHealthUrl = "http://localhost:8000/api/health"
+for ($attempt = 0; $attempt -lt 60; $attempt++) {
+    if ($backendProcess.HasExited) {
+        Write-Host "The backend launcher exited before the health check succeeded." -ForegroundColor Red
+        exit 1
+    }
+    try {
+        $health = Invoke-RestMethod -Uri $backendHealthUrl -TimeoutSec 2
+        if ($health.status -eq "UP") {
+            $backendReady = $true
+            break
+        }
+    }
+    catch {
+        $lastHealthError = $_.Exception.Message
+    }
+    Start-Sleep -Seconds 2
+}
+if (-not $backendReady) {
+    $detail = if ($lastHealthError) { " Last check: $lastHealthError" } else { "" }
+    Write-Host "Backend did not become ready at $backendHealthUrl within 120 seconds.$detail" -ForegroundColor Red
+    exit 1
+}
 
 $frontendLines = @(
     "Set-Location -LiteralPath $(ConvertTo-PowerShellStringLiteral $frontendDirectory)"
-    "`$env:NEXT_PUBLIC_API_URL = 'http://localhost:8080'"
-    "`$env:NEXT_PUBLIC_WS_URL = 'ws://localhost:8080/ws/live'"
+    "`$env:NEXT_PUBLIC_API_URL = 'http://localhost:8000'"
+    "`$env:NEXT_PUBLIC_WS_URL = 'ws://localhost:8000/ws/live'"
     "`$env:NEXT_PUBLIC_DEMO_MODE = 'true'"
     "`$env:NEXT_PUBLIC_DEMO_HOSPITAL_EMAIL = $(ConvertTo-PowerShellStringLiteral $env:DEMO_HOSPITAL_EMAIL)"
     "`$env:NEXT_PUBLIC_DEMO_HOSPITAL_PASSWORD = $(ConvertTo-PowerShellStringLiteral $env:DEMO_HOSPITAL_PASSWORD)"
     "`$env:NEXT_PUBLIC_DEMO_CONTROL_EMAIL = $(ConvertTo-PowerShellStringLiteral $env:DEMO_CONTROL_EMAIL)"
     "`$env:NEXT_PUBLIC_DEMO_CONTROL_PASSWORD = $(ConvertTo-PowerShellStringLiteral $env:DEMO_CONTROL_PASSWORD)"
-    "foreach (`$key in @('DB_URL', 'DB_USER', 'DB_PASS', 'JWT_SECRET', 'GOOGLE_CLIENT_SECRET', 'DEMO_HOSPITAL_PASSWORD', 'DEMO_CONTROL_PASSWORD')) { Remove-Item ('Env:' + `$key) -ErrorAction SilentlyContinue }"
+    "foreach (`$key in @('DB_URL', 'DB_USER', 'DB_PASS', 'JWT_SECRET', 'GOOGLE_CLIENT_SECRET', 'TOMTOM_API_KEY', 'DEMO_HOSPITAL_PASSWORD', 'DEMO_CONTROL_PASSWORD')) { Remove-Item ('Env:' + `$key) -ErrorAction SilentlyContinue }"
     "npm.cmd run dev"
     "if (`$LASTEXITCODE -ne 0) { Write-Host ('Frontend process exited with code ' + `$LASTEXITCODE) -ForegroundColor Red }"
 )
 $encodedFrontendCommand = [Convert]::ToBase64String(
     [Text.Encoding]::Unicode.GetBytes(($frontendLines -join "`r`n"))
 )
-Start-Process -FilePath $powerShellCommand.Source -ArgumentList @(
+$frontendProcess = Start-Process -FilePath $powerShellCommand.Source -ArgumentList @(
     "-NoExit",
     "-ExecutionPolicy",
     "Bypass",
     "-EncodedCommand",
     $encodedFrontendCommand
-) | Out-Null
+) -PassThru
 
-Write-Host "MedRoute startup windows opened."
+$frontendReady = $false
+for ($attempt = 0; $attempt -lt 45; $attempt++) {
+    if ($frontendProcess.HasExited) {
+        Write-Host "The frontend launcher exited before the page became available." -ForegroundColor Red
+        exit 1
+    }
+    try {
+        $null = Invoke-WebRequest -Uri "http://localhost:3000/" -TimeoutSec 2 -UseBasicParsing
+        $frontendReady = $true
+        break
+    }
+    catch {
+        $lastFrontendError = $_.Exception.Message
+    }
+    Start-Sleep -Seconds 2
+}
+if (-not $frontendReady) {
+    $detail = if ($lastFrontendError) { " Last check: $lastFrontendError" } else { "" }
+    Write-Host "Frontend did not become ready at http://localhost:3000 within 90 seconds.$detail" -ForegroundColor Red
+    exit 1
+}
+
+Write-Host "MedRoute backend and frontend are ready."
 Write-Host "Frontend:  http://localhost:3000"
-Write-Host "Backend:   http://localhost:8080/api/health"
+Write-Host "Backend:   http://localhost:8000/api/health"
 Write-Host "To stop either service, press Ctrl+C in its window."

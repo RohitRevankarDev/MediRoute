@@ -19,6 +19,8 @@ import java.util.Locale;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
 
 @Service
 public class RealPlacesLookupService {
@@ -28,13 +30,16 @@ public class RealPlacesLookupService {
     private static final String USER_AGENT =
             "MedRoute/1.0 (server-side nearby emergency care lookup)";
     private static final int[] SEARCH_RADII_METERS = {5_000, 15_000, 35_000, 75_000};
-    private static final long CACHE_TTL_MILLIS = 10 * 60_000L;
-    private static final long EMPTY_CACHE_TTL_MILLIS = 30_000L;
+    private static final long CACHE_TTL_MILLIS = 45 * 60_000L;
+    private static final long EMPTY_CACHE_TTL_MILLIS = 60_000L;
+    private static final long RATE_LIMIT_COOLDOWN_MILLIS = 90_000L;
     private static final TypeReference<Map<String, Object>> MAP_TYPE = new TypeReference<>() {};
 
     private final HttpClient httpClient;
     private final ObjectMapper objectMapper;
     private final Map<String, CacheEntry> cache = new ConcurrentHashMap<>();
+    private final Map<String, CompletableFuture<List<RealPlace>>> inFlight = new ConcurrentHashMap<>();
+    private volatile long cooldownUntilMillis;
 
     public RealPlacesLookupService(ObjectMapper objectMapper) {
         this.objectMapper = objectMapper;
@@ -52,15 +57,48 @@ public class RealPlacesLookupService {
         if (!emergency && !"non_emergency".equalsIgnoreCase(mode)) {
             throw new IllegalArgumentException("Mode must be 'emergency' or 'non_emergency'");
         }
-        String key = String.format(Locale.ROOT, "%.3f,%.3f:%s", lat, lng, emergency);
+        double lookupLat = Math.round(lat * 100.0) / 100.0;
+        double lookupLng = Math.round(lng * 100.0) / 100.0;
+        String key = String.format(Locale.ROOT, "%.2f,%.2f:%s", lookupLat, lookupLng, emergency);
         long now = System.currentTimeMillis();
         CacheEntry cached = cache.get(key);
         if (cached != null && cached.expiresAtMillis() > now) return cached.places();
 
+        CompletableFuture<List<RealPlace>> pending = new CompletableFuture<>();
+        CompletableFuture<List<RealPlace>> existing = inFlight.putIfAbsent(key, pending);
+        if (existing != null) {
+            try {
+                return existing.get();
+            } catch (InterruptedException exception) {
+                Thread.currentThread().interrupt();
+                return List.of();
+            } catch (ExecutionException exception) {
+                return List.of();
+            }
+        }
+
+        try {
+            return lookupAndCache(lat, lng, lookupLat, lookupLng, emergency, key);
+        } catch (RuntimeException exception) {
+            pending.complete(List.of());
+            throw exception;
+        } finally {
+            inFlight.remove(key, pending);
+        }
+    }
+
+    private List<RealPlace> lookupAndCache(double lat, double lng, double lookupLat, double lookupLng,
+            boolean emergency, String key) {
+        CompletableFuture<List<RealPlace>> pending = inFlight.get(key);
         List<RealPlace> places = List.of();
+        if (System.currentTimeMillis() < cooldownUntilMillis) {
+            cache.put(key, new CacheEntry(List.of(), cooldownUntilMillis));
+            if (pending != null) pending.complete(List.of());
+            return List.of();
+        }
         for (int radiusMeters : SEARCH_RADII_METERS) {
             try {
-                places = parseResponse(fetch(lat, lng, radiusMeters), radiusMeters / 1000);
+                places = parseResponse(fetch(lookupLat, lookupLng, radiusMeters), radiusMeters / 1000);
                 int relevantCount = (int) places.stream()
                         .filter(place -> emergency
                                 ? place.facilityType() == Enums.FacilityType.HOSPITAL
@@ -69,10 +107,13 @@ public class RealPlacesLookupService {
                 if (relevantCount >= (emergency ? 3 : 6)) {
                     break;
                 }
+                // A larger radius is useful only after a successful, valid empty response.
+                if (radiusMeters == SEARCH_RADII_METERS[SEARCH_RADII_METERS.length - 1]) break;
             } catch (IOException exception) {
                 LOGGER.log(System.Logger.Level.WARNING,
                         "Overpass nearby lookup failed at radius {0} km: {1}",
                         radiusMeters / 1000, exception.getMessage());
+                break;
             } catch (InterruptedException exception) {
                 Thread.currentThread().interrupt();
                 LOGGER.log(System.Logger.Level.WARNING, "Overpass nearby lookup was interrupted");
@@ -93,6 +134,7 @@ public class RealPlacesLookupService {
         }
         cache.put(key, new CacheEntry(filtered, System.currentTimeMillis()
                 + (filtered.isEmpty() ? EMPTY_CACHE_TTL_MILLIS : CACHE_TTL_MILLIS)));
+        if (pending != null) pending.complete(filtered);
         return filtered;
     }
 
@@ -157,6 +199,7 @@ public class RealPlacesLookupService {
                 .build();
         HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
         if (response.statusCode() < 200 || response.statusCode() >= 300) {
+            if (response.statusCode() == 429) cooldownUntilMillis = System.currentTimeMillis() + RATE_LIMIT_COOLDOWN_MILLIS;
             throw new IOException("Overpass returned HTTP " + response.statusCode());
         }
         LOGGER.log(System.Logger.Level.INFO,

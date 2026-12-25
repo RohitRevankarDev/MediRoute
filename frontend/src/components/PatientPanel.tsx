@@ -11,6 +11,7 @@ import type { UserProfile } from "@/lib/types";
 
 interface PatientPanelProps {
   location: { lat: number; lng: number } | null;
+  nearbyEnabled: boolean;
   locationAccuracyMeters: number | null;
   liveGpsEnabled: boolean;
   onLiveGpsEnabledChange: (enabled: boolean) => void;
@@ -88,6 +89,7 @@ function formatInr(amount: number): string {
 
 export default function PatientPanel({
   location,
+  nearbyEnabled,
   locationAccuracyMeters,
   liveGpsEnabled,
   onLiveGpsEnabledChange,
@@ -178,15 +180,16 @@ export default function PatientPanel({
   }, [location]);
 
   useEffect(() => {
-    if (!location || isTrackingFocus) return;
-    onNearby({
-      lat: location.lat,
-      lng: location.lng,
-      mode: activeTab,
-      ...(activeTab === "emergency" && bedType ? { bedType } : {}),
-      ...(activeTab === "emergency" && bloodGroup ? { bloodGroup } : {}),
-    });
-  }, [location, activeTab, bedType, bloodGroup, onNearby, isTrackingFocus]);
+    if (!location || !nearbyEnabled || isTrackingFocus) return;
+    const timer = window.setTimeout(() => onNearby({
+        lat: location.lat,
+        lng: location.lng,
+        mode: activeTab,
+        ...(activeTab === "emergency" && bedType ? { bedType } : {}),
+        ...(activeTab === "emergency" && bloodGroup ? { bloodGroup } : {}),
+      }), 500);
+    return () => window.clearTimeout(timer);
+  }, [location, nearbyEnabled, activeTab, bedType, bloodGroup, onNearby, isTrackingFocus]);
 
   useEffect(() => {
     const timer = window.setInterval(() => setNow(Date.now()), 1000);

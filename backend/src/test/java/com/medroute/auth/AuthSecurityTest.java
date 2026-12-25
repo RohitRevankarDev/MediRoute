@@ -32,6 +32,8 @@ import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.web.server.ResponseStatusException;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.RestController;
 import com.nimbusds.jose.jwk.source.ImmutableSecret;
 
 import javax.crypto.SecretKey;
@@ -54,7 +56,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @WebMvcTest(
         controllers = com.medroute.api.ApiController.class,
         properties = "security.jwt.secret=test-only-medroute-signing-secret-32-bytes-minimum")
-@Import(SecurityConfig.class)
+@Import({SecurityConfig.class, AuthSecurityTest.WebSocketSecurityProbeController.class})
 class AuthSecurityTest {
     @Autowired
     private MockMvc mockMvc;
@@ -113,6 +115,12 @@ class AuthSecurityTest {
                 .andExpect(status().isForbidden());
         mockMvc.perform(get("/api/hospital/state").with(jwt().jwt(token -> token.claim("role", "PATIENT"))))
                 .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void guestWebSocketHandshakePathDoesNotRequireAuthorizationHeader() throws Exception {
+        mockMvc.perform(get("/ws/live").param("guestSessionId", "guest-session"))
+                .andExpect(status().isOk());
     }
 
     @Test
@@ -210,5 +218,11 @@ class AuthSecurityTest {
                 + tokenSegments[2].substring(1);
         assertThrows(JwtException.class, () -> decoder.decode(
                 tokenSegments[0] + "." + tokenSegments[1] + "." + changedSignature));
+    }
+
+    @RestController
+    static class WebSocketSecurityProbeController {
+        @GetMapping("/ws/live")
+        void guestHandshakePath() {}
     }
 }

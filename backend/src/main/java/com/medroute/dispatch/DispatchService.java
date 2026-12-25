@@ -242,7 +242,7 @@ public class DispatchService {
                 ? (double) hospital.get("lng") : selectedHospital.lng();
         String hospitalSource = selectedHospital == null
                 ? "CITY_GRAPH" : nonBlank(selectedHospital.source(), "OVERPASS");
-        if (!Set.of("OVERPASS", "CACHE", "CITY_GRAPH").contains(hospitalSource)) {
+        if (!Set.of("OVERPASS", "CACHE", "CITY_GRAPH", "DEMO_FALLBACK").contains(hospitalSource)) {
             throw new IllegalArgumentException("The selected hospital source is invalid");
         }
         if (hospitalName == null || hospitalName.isBlank() || !Double.isFinite(hospitalLat)

@@ -49,7 +49,7 @@ Requirements: Java 21 JDK, Maven, Node.js with `npm.cmd`, and MySQL 8.4. Run com
    .\dev
    ```
 
-   `.\dev` resolves to `dev.ps1`. It loads `backend\.env`, starts the local demo fleet, and passes the same configured demo staff credentials to the frontend demo sign-in buttons. Open `http://localhost:3000`; check backend/database health at `http://localhost:8080/api/health`. Existing MySQL request history is preserved.
+   `.\dev` resolves to `dev.ps1`. It loads `backend\.env`, starts the local demo fleet, and passes the same configured demo staff credentials to the frontend demo sign-in buttons. Open `http://localhost:3000`; check backend/database health at `http://localhost:8000/api/health`. Existing MySQL request history is preserved.
 
    In the default `dev` profile, the demo-only staff logins are:
 
@@ -103,7 +103,7 @@ MapLibre renders street tiles and styles from OpenFreeMap, based on OpenStreetMa
 
 - **`mvn` not found:** install Apache Maven, add its `bin` directory to `PATH`, and reopen PowerShell. Confirm Java 21 with `java -version`.
 - **PowerShell blocks `npm.ps1`:** use `npm.cmd` as the scripts do. If you prefer the PowerShell shim, review the security implications before changing policy; `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned` is an optional machine policy change, not required by this project.
-- **MySQL on port 3306 or password errors:** start MySQL, verify `backend\.env` `DB_URL`/`DB_USER`/`DB_PASS`, and check `http://localhost:8080/api/health`. `.\setup-db.ps1` asks for the MySQL CLI password separately.
+- **MySQL on port 3306 or password errors:** start MySQL, verify `backend\.env` `DB_URL`/`DB_USER`/`DB_PASS`, and check `http://localhost:8000/api/health`. `.\setup-db.ps1` asks for the MySQL CLI password separately.
 - **Map tiles unavailable/offline:** the map needs network access to OpenFreeMap; address lookup uses Photon and falls back to Nominatim. There is no bundled offline tile cache. The map displays a tile warning while backend dispatch data and route calculations remain backed by the local city graph.
 
 ## Further reading

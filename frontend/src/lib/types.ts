@@ -253,7 +253,7 @@ export interface NearbyFacilityItem {
   generalBeds: number | null;
   bloodAvailable: boolean;
   isStale: boolean;
-  source?: "OVERPASS" | "CACHE" | "CITY_GRAPH";
+  source?: "OVERPASS" | "CACHE" | "CITY_GRAPH" | "DEMO_FALLBACK";
   routeSource?: "OSRM" | "STRAIGHT_LINE" | "CITY_GRAPH" | "TRAFFIC_ENGINE";
   expandedSearchRadiusKm?: number;
   capabilityTier?: "TRAUMA_ER" | "ICU_HOSPITAL" | "HOSPITAL_ER" | "HOSPITAL" | "HEALTH_CENTRE";
@@ -271,7 +271,7 @@ export interface NearbyRealPlace {
   address: string;
   expandedSearchRadiusKm: number;
   capabilityTier: "TRAUMA_ER" | "ICU_HOSPITAL" | "HOSPITAL_ER" | "HOSPITAL" | "HEALTH_CENTRE";
-  source: "OVERPASS" | "CITY_GRAPH";
+  source: "OVERPASS" | "CITY_GRAPH" | "DEMO_FALLBACK";
 }
 
 export interface DispatchOutcome {
@@ -463,7 +463,7 @@ export interface CreateRequestInput {
   patientGateNote?: string;
   hospital?: {
     placeId?: string;
-    source: "OVERPASS" | "CACHE" | "CITY_GRAPH";
+    source: "OVERPASS" | "CACHE" | "CITY_GRAPH" | "DEMO_FALLBACK";
     name: string;
     phone?: string | null;
     lat: number;

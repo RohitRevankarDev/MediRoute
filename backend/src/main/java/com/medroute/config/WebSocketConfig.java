@@ -25,6 +25,6 @@ public class WebSocketConfig implements WebSocketConfigurer {
     public void registerWebSocketHandlers(WebSocketHandlerRegistry registry) {
         registry.addHandler(liveWebSocketHandler, "/ws/live")
                 .addInterceptors(authHandshakeInterceptor)
-                .setAllowedOrigins(corsConfig.allowedOrigins().toArray(String[]::new));
+                .setAllowedOriginPatterns(corsConfig.webSocketAllowedOriginPatterns().toArray(String[]::new));
     }
 }

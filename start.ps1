@@ -116,6 +116,6 @@ Start-Process -FilePath $powershellExe -ArgumentList @("-NoExit", "-EncodedComma
 
 Write-Host "MedRoute startup windows opened."
 Write-Host "Frontend:  http://localhost:3000"
-Write-Host "Backend:   http://localhost:8080/api/health"
-Write-Host "WebSocket: ws://localhost:8080/ws/live"
+Write-Host "Backend:   http://localhost:8000/api/health"
+Write-Host "WebSocket: ws://localhost:8000/ws/live"
 Write-Host "To stop the services, press Ctrl+C in each service window or close those windows."

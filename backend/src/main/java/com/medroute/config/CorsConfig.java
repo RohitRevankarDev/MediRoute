@@ -5,6 +5,7 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.web.servlet.config.annotation.CorsRegistry;
 import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 
@@ -18,6 +19,13 @@ public class CorsConfig implements WebMvcConfigurer {
 
     public List<String> allowedOrigins() {
         return allowedOrigins;
+    }
+
+    public List<String> webSocketAllowedOriginPatterns() {
+        List<String> patterns = new ArrayList<>(
+                List.of("http://localhost:3000", "http://127.0.0.1:3000"));
+        patterns.addAll(allowedOrigins);
+        return patterns.stream().distinct().toList();
     }
 
     @Override

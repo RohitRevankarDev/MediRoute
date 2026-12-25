@@ -30,7 +30,7 @@ Record only issues you personally observed and fixed. Keep logs free of credenti
 
 ## Do this before your interview
 
-- [ ] Start MySQL and the app; verify `http://localhost:8080/api/health`.
+- [ ] Start MySQL and the app; verify `http://localhost:8000/api/health`.
 - [ ] Run Algorithm Arena for `NAIVE`, `DIJKSTRA`, and `ASTAR`; record the benchmark run ID and real displayed measurements.
 - [ ] Fill the resume placeholders with values from that run and explain which events are included in each denominator.
 - [ ] Capture two clean screenshots or a short GIF: patient lookup/tracking and a roadblock-triggered reroute.

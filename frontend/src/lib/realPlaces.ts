@@ -9,7 +9,7 @@ const CACHE_PREFIX = "medroute:real-places:";
 const CACHE_TTL_MS = 30 * 60 * 1000;
 
 function cacheKey(lat: number, lng: number, mode: "emergency" | "non_emergency"): string {
-  return `${lat.toFixed(3)},${lng.toFixed(3)}:${mode}`;
+  return `${lat.toFixed(2)},${lng.toFixed(2)}:${mode}`;
 }
 
 function readPlaceCache(key: string): RealPlace[] | null {
@@ -39,6 +39,7 @@ export async function getNearbyRealPlaces(
   lat: number,
   lng: number,
   mode: "emergency" | "non_emergency" = "emergency",
+  signal?: AbortSignal,
 ): Promise<RealPlace[]> {
   if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) {
     return [];
@@ -49,6 +50,8 @@ export async function getNearbyRealPlaces(
 
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 25_000);
+  const abortFromCaller = () => controller.abort();
+  signal?.addEventListener("abort", abortFromCaller, { once: true });
   try {
     const places = await api.realPlacesNearby({
       lat,
@@ -75,6 +78,7 @@ export async function getNearbyRealPlaces(
     }
     throw error;
   } finally {
+    signal?.removeEventListener("abort", abortFromCaller);
     clearTimeout(timeout);
   }
 }

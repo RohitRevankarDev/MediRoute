@@ -31,6 +31,7 @@ services:
       - ../backend/.env.prod
     environment:
       SPRING_PROFILES_ACTIVE: prod
+      SERVER_PORT: "8080"
       DB_URL: jdbc:mysql://mysql:3306/${DB_NAME:-medroute}?allowPublicKeyRetrieval=true&useSSL=false&serverTimezone=UTC&allowMultiQueries=false
     depends_on:
       mysql:

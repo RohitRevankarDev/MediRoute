@@ -167,7 +167,25 @@ public class ApiController {
                     "Nearby lookup source=CITY_GRAPH fallback for {0},{1}; {2} stored facilities remain within 50 km",
                     lat, lng, storedFacilities.size());
         }
-        return storedFacilities;
+        if (!storedFacilities.isEmpty()) return storedFacilities;
+
+        // Clearly labelled demo-only locations keep the Hubballi default demo usable
+        // when the configured graph is in another region and Overpass is unavailable.
+        if ("emergency".equalsIgnoreCase(mode) && haversineKm(lat, lng, 15.3647, 75.1240) <= 50) {
+            return List.of(
+                    demoFallbackHospital("hubballi-demo-1", "Hubballi Demo Hospital · Central", 15.3647, 75.1240),
+                    demoFallbackHospital("hubballi-demo-2", "Hubballi Demo Hospital · Vidya Nagar", 15.3698, 75.1310),
+                    demoFallbackHospital("hubballi-demo-3", "Hubballi Demo Hospital · Gokul Road", 15.3585, 75.1420),
+                    demoFallbackHospital("hubballi-demo-4", "Dharwad Demo Hospital · Jubilee Circle", 15.4589, 75.0078));
+        }
+        return List.of();
+    }
+
+    private static com.medroute.routing.RealPlace demoFallbackHospital(
+            String id, String name, double lat, double lng) {
+        return new com.medroute.routing.RealPlace(id, name, Enums.FacilityType.HOSPITAL,
+                lat, lng, null, "Hubballi–Dharwad demo region · fallback location", 50,
+                "DEMO_FALLBACK", "DEMO_FALLBACK");
     }
 
     private static double haversineKm(double lat1, double lng1, double lat2, double lng2) {

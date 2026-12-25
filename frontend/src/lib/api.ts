@@ -18,7 +18,7 @@ import type {
 import type { CityBounds } from "@/lib/geoAnimation";
 import { APP_NAME } from "@/lib/brand";
 
-const API_BASE = (process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8080").replace(/\/+$/, "");
+const API_BASE = (process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000").replace(/\/+$/, "");
 const REQUEST_TIMEOUT_MS = 10_000;
 const AUTH_TOKEN_KEY = "medroute.auth.token";
 const AUTH_USER_KEY = "medroute.auth.user";

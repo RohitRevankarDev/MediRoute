@@ -113,7 +113,7 @@ public class SecurityConfig {
                         .requestMatchers("/api/auth/register", "/api/auth/login", "/api/auth/google",
                                 "/api/health", "/api/city", "/api/nearby", "/api/traffic/status",
                                 "/api/traffic/route", "/api/traffic/tiles/**", "/api/real-places/nearby",
-                                "/ws/live").permitAll()
+                                "/ws/live", "/ws/live/**").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/requests/hospital")
                         .hasAnyRole("HOSPITAL_DESK", "CONTROL_ROOM")
                         .requestMatchers(HttpMethod.GET, "/api/requests/my-history").hasRole("PATIENT")

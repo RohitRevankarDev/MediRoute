@@ -33,7 +33,9 @@ public class WebSocketAuthHandshakeInterceptor implements HandshakeInterceptor {
             try {
                 Jwt jwt = jwtDecoder.decode(token);
                 String role = jwt.getClaimAsString("role");
-                if (!Set.of("PATIENT", "HOSPITAL_DESK", "CONTROL_ROOM").contains(role)) return false;
+                if (role == null || !Set.of("PATIENT", "HOSPITAL_DESK", "CONTROL_ROOM").contains(role)) {
+                    return false;
+                }
                 attributes.put("role", role);
                 attributes.put("userId", Long.parseLong(jwt.getSubject()));
                 attributes.put("hospitalId", jwt.getClaim("hospitalId"));
