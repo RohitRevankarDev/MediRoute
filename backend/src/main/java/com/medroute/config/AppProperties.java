@@ -15,6 +15,7 @@ public class AppProperties {
     private int demoFareBaseInr = 100;
     private int demoFarePerKmInr = 15;
     private int demoSimSpeedMultiplier = 1;
+    private boolean demoOtpEnabled = true;
     private int extendedEtaThresholdSeconds = 900;
     private double extendedEtaThresholdKm = 8.0;
 
@@ -107,6 +108,14 @@ public class AppProperties {
 
     public int getDemoSimSpeedMultiplier() {
         return demoSimSpeedMultiplier;
+    }
+
+    public boolean isDemoOtpEnabled() {
+        return demoOtpEnabled;
+    }
+
+    public void setDemoOtpEnabled(boolean demoOtpEnabled) {
+        this.demoOtpEnabled = demoOtpEnabled;
     }
 
     public void setDemoSimSpeedMultiplier(int demoSimSpeedMultiplier) {

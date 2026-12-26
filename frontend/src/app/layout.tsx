@@ -33,7 +33,7 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
       <body className={`${inter.variable}${DEMO_MODE ? " has-demo-banner" : ""}`}>
         {DEMO_MODE && (
           <aside className="demo-sandbox-banner" role="note">
-            DEMO PROTOTYPE · Simulated Dispatch Only — No real hospitals, ambulances, or 108 are contacted.
+            DEMO · Simulated dispatch only. No real emergency calls are placed.
           </aside>
         )}
         {children}

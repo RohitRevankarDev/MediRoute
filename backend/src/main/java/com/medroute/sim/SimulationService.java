@@ -256,7 +256,7 @@ public class SimulationService {
                         "dr.origin_junction_id, " +
                         "dr.dest_facility_id, dr.created_at, dr.assigned_at, dr.pickup_at, dr.completed_at, " +
                         "dr.requested_at, dr.last_escalated_at, dr.accepted_at, dr.dispatched_at, " +
-                        "dr.arriving_at, dr.arrived_at, " +
+                    "dr.arriving_at, dr.arrived_at, dr.boarded_at, dr.cancel_reason, dr.cancelled_at, " +
                         "dr.hospital_id, dr.hospital_name, dr.hospital_phone, dr.hospital_place_id, " +
                         "dr.hospital_source, dr.hospital_lat, dr.hospital_lng, dr.hospital_distance_km, " +
                         "dr.hospital_eta_seconds, dr.payment_status, dr.demo_fare_base_inr, " +
@@ -302,6 +302,9 @@ public class SimulationService {
                     payload.put("dispatchedAt", timestampString(resultSet, "dispatched_at"));
                     payload.put("arrivingAt", timestampString(resultSet, "arriving_at"));
                     payload.put("arrivedAt", timestampString(resultSet, "arrived_at"));
+                    payload.put("boardedAt", timestampString(resultSet, "boarded_at"));
+                    payload.put("cancelReason", resultSet.getString("cancel_reason"));
+                    payload.put("cancelledAt", timestampString(resultSet, "cancelled_at"));
                     payload.put("hospitalId", nullableInteger(resultSet, "hospital_id"));
                     payload.put("hospitalName", resultSet.getString("hospital_name"));
                     payload.put("hospitalPhone", resultSet.getString("hospital_phone"));
@@ -429,7 +432,8 @@ public class SimulationService {
         if (patientUserId != null) {
             requestId = jdbcTemplate.query(
                     "SELECT id FROM dispatch_requests WHERE patient_user_id = ? " +
-                            "AND workflow_status IS NOT NULL AND workflow_status <> 'CANCELLED' " +
+                            "AND workflow_status IS NOT NULL AND (workflow_status <> 'CANCELLED' OR " +
+                            "cancelled_at >= DATE_SUB(UTC_TIMESTAMP(3), INTERVAL 15 MINUTE)) " +
                             "ORDER BY id DESC LIMIT 1",
                     resultSet -> resultSet.next() ? resultSet.getLong("id") : null,
                     patientUserId);
@@ -437,7 +441,8 @@ public class SimulationService {
             requestId = jdbcTemplate.query(
                     "SELECT id FROM dispatch_requests WHERE guest_session_id = ? " +
                             "AND client_session_id = ? AND workflow_status IS NOT NULL " +
-                            "AND workflow_status <> 'CANCELLED' ORDER BY id DESC LIMIT 1",
+                            "AND (workflow_status <> 'CANCELLED' OR cancelled_at >= " +
+                            "DATE_SUB(UTC_TIMESTAMP(3), INTERVAL 15 MINUTE)) ORDER BY id DESC LIMIT 1",
                     resultSet -> resultSet.next() ? resultSet.getLong("id") : null,
                     guestSessionId, clientSessionId);
         }
@@ -554,9 +559,10 @@ public class SimulationService {
         List<HospitalProgress> active = jdbcTemplate.query(
                 "SELECT id, workflow_status, accepted_at, dispatched_at, initial_eta_seconds, " +
                         "sim_speed_multiplier, traffic_segments_json, distance_km, route_coords_json, " +
-                        "hospital_name, patient_lat, patient_lng " +
+                        "hospital_name, patient_lat, patient_lng, hospital_lat, hospital_lng, " +
+                        "hospital_distance_km, dest_facility_id " +
                         "FROM dispatch_requests " +
-                        "WHERE workflow_status IN ('ACCEPTED', 'DISPATCHED', 'ARRIVING') " +
+                        "WHERE workflow_status IN ('ACCEPTED', 'DISPATCHED', 'ARRIVING', 'EN_ROUTE_TO_HOSPITAL') " +
                         "ORDER BY id",
                 (resultSet, rowNumber) -> new HospitalProgress(
                         resultSet.getLong("id"),
@@ -570,7 +576,11 @@ public class SimulationService {
                         readJsonCoordinates(resultSet.getString("route_coords_json")),
                         resultSet.getString("hospital_name"),
                         nullableDouble(resultSet, "patient_lat"),
-                        nullableDouble(resultSet, "patient_lng")));
+                        nullableDouble(resultSet, "patient_lng"),
+                        nullableDouble(resultSet, "hospital_lat"),
+                        nullableDouble(resultSet, "hospital_lng"),
+                        nullableDouble(resultSet, "hospital_distance_km"),
+                        nullableInteger(resultSet, "dest_facility_id")));
         Instant now = Instant.now();
         boolean snapshotChanged = false;
         for (HospitalProgress dispatch : active) {
@@ -587,42 +597,49 @@ public class SimulationService {
                     ? dispatch.initialEtaSeconds() : appProperties.getDemoDriveDurationSeconds();
             double speedMultiplier = dispatch.simSpeedMultiplier() > 0
                     ? dispatch.simSpeedMultiplier() : 1.0;
-            double progress = simulatedProgress(durationSeconds, elapsedSeconds, speedMultiplier);
+            double mobilizationSeconds = 30.0 / speedMultiplier;
+            if (dispatch.dispatchedAt() == null && elapsedSeconds < mobilizationSeconds) continue;
+            double travelElapsedSeconds = dispatch.dispatchedAt() == null
+                    ? 0.0 : elapsedSeconds;
+            double progress = simulatedProgress(Math.max(300.0, durationSeconds),
+                    travelElapsedSeconds, speedMultiplier);
             double distanceKm = dispatch.distanceKm() == null ? 0.0 : dispatch.distanceKm();
             double fallbackSpeedKmh = durationSeconds > 0
                     ? distanceKm / durationSeconds * 3600.0 : 0.0;
             double[] position = interpolateTrafficRoute(
                     dispatch.route(), progress, readTrafficSegments(dispatch.trafficSegmentsJson()),
                     fallbackSpeedKmh);
-            boolean arrived = withinArrivalGeofence(
-                    position[1], position[0], dispatch.patientLat(), dispatch.patientLng(),
-                    appProperties.getArrivalGeofenceMeters()) || progress >= 1.0;
-            if (arrived) {
-                position = new double[]{dispatch.patientLng(), dispatch.patientLat()};
-            }
-            int remainingSeconds = arrived ? 0
-                    : (int) Math.ceil(Math.max(0, durationSeconds * (1.0 - progress)));
-            double remainingKm = arrived ? 0.0 : Math.max(0.0, distanceKm * (1.0 - progress));
+            boolean legTwo = "EN_ROUTE_TO_HOSPITAL".equals(dispatch.workflowStatus());
+            double targetLat = legTwo ? dispatch.hospitalLat() : dispatch.patientLat();
+            double targetLng = legTwo ? dispatch.hospitalLng() : dispatch.patientLng();
+            boolean minimumTransitElapsed = travelElapsedSeconds * speedMultiplier >= 300.0;
+            boolean atTarget = progress >= 1.0 || minimumTransitElapsed && withinArrivalGeofence(
+                    position[1], position[0], targetLat, targetLng, appProperties.getArrivalGeofenceMeters());
+            if (atTarget) position = new double[]{targetLng, targetLat};
+            int remainingSeconds = atTarget ? 0
+                    : (int) Math.ceil(Math.max(0, durationSeconds * (1.0 - progress) / speedMultiplier));
+            double remainingKm = atTarget ? 0.0 : Math.max(0.0, distanceKm * (1.0 - progress));
             double[] markerPosition = position;
-            boolean arriving = progress >= 0.75 || "ARRIVING".equals(dispatch.workflowStatus());
-            String nextStatus = arrived ? "ARRIVED"
-                    : arriving ? "ARRIVING" : "DISPATCHED";
+            String nextStatus = atTarget ? (legTwo ? "COMPLETED" : "ARRIVED")
+                    : legTwo ? "EN_ROUTE_TO_HOSPITAL"
+                    : progress >= 0.75 || "ARRIVING".equals(dispatch.workflowStatus()) ? "ARRIVING" : "DISPATCHED";
             Timestamp estimatedArrival = Timestamp.from(now.plusSeconds(remainingSeconds));
             Integer updated = transactionTemplate.execute(transactionStatus -> {
                 HospitalProgressLock locked = jdbcTemplate.query(
-                        "SELECT workflow_status, ambulance_id, origin_junction_id, hospital_source " +
+                        "SELECT workflow_status, ambulance_id, origin_junction_id, hospital_source, dest_facility_id " +
                                 "FROM dispatch_requests WHERE id = ? ORDER BY id FOR UPDATE",
                         resultSet -> resultSet.next()
                                 ? new HospitalProgressLock(resultSet.getString("workflow_status"),
                                 nullableInteger(resultSet, "ambulance_id"),
                                 resultSet.getInt("origin_junction_id"),
-                                resultSet.getString("hospital_source"))
+                                resultSet.getString("hospital_source"),
+                                nullableInteger(resultSet, "dest_facility_id"))
                                 : null,
                         dispatch.requestId());
-                if (locked == null || !Set.of("ACCEPTED", "DISPATCHED", "ARRIVING").contains(locked.workflowStatus())) {
+                if (locked == null || !Set.of("ACCEPTED", "DISPATCHED", "ARRIVING", "EN_ROUTE_TO_HOSPITAL").contains(locked.workflowStatus())) {
                     return 0;
                 }
-                if (arrived && locked.ambulanceId() != null) {
+                if ("COMPLETED".equals(nextStatus) && locked.ambulanceId() != null) {
                     List<Integer> lockedUnit = jdbcTemplate.query(
                             "SELECT id FROM fleet_units WHERE id = ? ORDER BY id FOR UPDATE",
                             (resultSet, rowNumber) -> resultSet.getInt("id"),
@@ -638,23 +655,28 @@ public class SimulationService {
                                 "arriving_at = CASE WHEN ? = 'ARRIVING' THEN COALESCE(arriving_at, ?) " +
                                 "ELSE arriving_at END, arrived_at = CASE WHEN ? = 'ARRIVED' " +
                                 "THEN COALESCE(arrived_at, ?) ELSE arrived_at END, " +
-                                "status = CASE WHEN ? = 'ARRIVED' THEN 'ARRIVED' ELSE status END, " +
+                                "completed_at = CASE WHEN ? = 'COMPLETED' THEN COALESCE(completed_at, ?) ELSE completed_at END, " +
+                                "status = CASE WHEN ? = 'ARRIVED' THEN 'ARRIVED' WHEN ? = 'COMPLETED' THEN 'COMPLETED' ELSE status END, " +
                                 "route_progress = ?, remaining_eta_seconds = ?, estimated_arrival_at = ?, " +
                                 "remaining_distance_km = ?, ambulance_lat = ?, ambulance_lng = ? " +
-                                "WHERE id = ? AND workflow_status IN ('ACCEPTED', 'DISPATCHED', 'ARRIVING')",
+                                "WHERE id = ? AND workflow_status IN ('ACCEPTED', 'DISPATCHED', 'ARRIVING', 'EN_ROUTE_TO_HOSPITAL')",
                         nextStatus, Timestamp.from(now), nextStatus, Timestamp.from(now), nextStatus, Timestamp.from(now),
-                        nextStatus, progress, remainingSeconds, estimatedArrival, remainingKm,
+                        nextStatus, Timestamp.from(now), nextStatus, nextStatus, progress, remainingSeconds, estimatedArrival, remainingKm,
                         markerPosition[1], markerPosition[0], dispatch.requestId());
-                if (changed == 1 && arrived && locked.ambulanceId() != null) {
-                    if ("OVERPASS".equals(locked.hospitalSource()) || "CACHE".equals(locked.hospitalSource())) {
-                        jdbcTemplate.update(
-                                "UPDATE fleet_units SET status = 'IDLE' WHERE id = ?",
-                                locked.ambulanceId());
-                    } else {
-                        jdbcTemplate.update(
-                                "UPDATE fleet_units SET status = 'IDLE', current_junction_id = ? WHERE id = ?",
-                                locked.originJunctionId(), locked.ambulanceId());
-                    }
+                if (changed == 1 && "COMPLETED".equals(nextStatus) && locked.ambulanceId() != null) {
+                    jdbcTemplate.update(
+                            "UPDATE fleet_units SET status = 'IDLE', current_junction_id = " +
+                                    "COALESCE((SELECT junction_id FROM facilities WHERE id = ?), current_junction_id) " +
+                                    "WHERE id = ?",
+                            locked.destFacilityId(), locked.ambulanceId());
+                    jdbcTemplate.update(
+                            "UPDATE dispatch_requests SET payment_status = COALESCE(payment_status, 'PENDING'), " +
+                                    "demo_fare_base_inr = COALESCE(demo_fare_base_inr, ?), " +
+                                    "demo_fare_per_km_inr = COALESCE(demo_fare_per_km_inr, ?), " +
+                                    "demo_fare_total_inr = COALESCE(demo_fare_total_inr, ROUND(? + COALESCE(distance_km, 0) * ?)) " +
+                                    "WHERE id = ?",
+                            appProperties.getDemoFareBaseInr(), appProperties.getDemoFarePerKmInr(),
+                            appProperties.getDemoFareBaseInr(), appProperties.getDemoFarePerKmInr(), dispatch.requestId());
                 }
                 return changed;
             });
@@ -1531,14 +1553,19 @@ public class SimulationService {
             List<double[]> route,
             String hospitalName,
             Double patientLat,
-            Double patientLng) {
+            Double patientLng,
+            Double hospitalLat,
+            Double hospitalLng,
+            Double hospitalDistanceKm,
+            Integer destFacilityId) {
     }
 
     private record HospitalProgressLock(
             String workflowStatus,
             Integer ambulanceId,
             int originJunctionId,
-            String hospitalSource) {
+            String hospitalSource,
+            Integer destFacilityId) {
     }
 
     private record WaitingHospitalRequest(long requestId, String workflowStatus) {

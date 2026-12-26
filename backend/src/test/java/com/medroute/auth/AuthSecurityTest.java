@@ -195,7 +195,7 @@ class AuthSecurityTest {
         JwtDecoder decoder = new SecurityConfig().jwtDecoder(key);
         JwtService service = new JwtService(encoder);
         StoredUser user = new StoredUser(12, "patient@example.test", null, "Demo Patient",
-                null, "PATIENT", "LOCAL", null, null, null, null, null, null, true);
+                null, "PATIENT", "LOCAL", null, null, null, null, null, null, true, false);
 
         Jwt decoded = decoder.decode(service.issue(user));
 

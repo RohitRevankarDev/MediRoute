@@ -111,12 +111,14 @@ public class SecurityConfig {
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(authorize -> authorize
                         .requestMatchers("/api/auth/register", "/api/auth/login", "/api/auth/google",
+                                "/api/auth/phone/request-otp", "/api/auth/phone/verify-otp",
                                 "/api/health", "/api/city", "/api/nearby", "/api/traffic/status",
                                 "/api/traffic/route", "/api/traffic/tiles/**", "/api/real-places/nearby",
                                 "/ws/live", "/ws/live/**").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/requests/hospital")
                         .hasAnyRole("HOSPITAL_DESK", "CONTROL_ROOM")
                         .requestMatchers(HttpMethod.GET, "/api/requests/my-history").hasRole("PATIENT")
+                        .requestMatchers(HttpMethod.GET, "/api/requests/active").hasRole("PATIENT")
                         .requestMatchers("/api/auth/me").authenticated()
                         .requestMatchers("/api/auth/profile").hasRole("PATIENT")
                         .requestMatchers("/api/dev/fleet/reset")
@@ -131,10 +133,16 @@ public class SecurityConfig {
                         .hasRole("CONTROL_ROOM")
                         .requestMatchers(HttpMethod.GET, "/api/state")
                         .hasRole("CONTROL_ROOM")
-                        .requestMatchers(HttpMethod.POST, "/api/requests").permitAll()
-                        .requestMatchers("/api/requests/active", "/api/requests/*/patient-details",
-                                "/api/requests/*/cancel", "/api/requests/*/payment",
-                                "/api/track/**").permitAll()
+                        .requestMatchers(HttpMethod.POST, "/api/requests", "/api/dispatch")
+                        .hasAnyRole("PATIENT", "CONTROL_ROOM")
+                        .requestMatchers(HttpMethod.POST, "/api/dispatch/*/cancel", "/api/requests/*/cancel")
+                        .hasAnyRole("PATIENT", "HOSPITAL_DESK", "CONTROL_ROOM")
+                        .requestMatchers(HttpMethod.PATCH, "/api/requests/*/patient-details")
+                        .hasRole("PATIENT")
+                        .requestMatchers(HttpMethod.PATCH, "/api/requests/*/payment")
+                        .hasAnyRole("PATIENT", "HOSPITAL_DESK", "CONTROL_ROOM")
+                        .requestMatchers("/api/track/**")
+                        .hasAnyRole("PATIENT", "HOSPITAL_DESK", "CONTROL_ROOM")
                         .anyRequest().authenticated())
                 .oauth2ResourceServer(resourceServer -> resourceServer
                         .jwt(jwt -> jwt.jwtAuthenticationConverter(jwtAuthenticationConverter))

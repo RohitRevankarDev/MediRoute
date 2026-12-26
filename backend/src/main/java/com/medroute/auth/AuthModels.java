@@ -3,6 +3,7 @@ package com.medroute.auth;
 import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
+import jakarta.validation.constraints.Pattern;
 
 public final class AuthModels {
     private AuthModels() {
@@ -22,6 +23,19 @@ public final class AuthModels {
     }
 
     public record GoogleRequest(@NotBlank @Size(max = 8192) String credential) {
+    }
+
+    public record PhoneOtpRequest(
+            @NotBlank @Size(min = 2, max = 160) String fullName,
+            @NotBlank @Pattern(regexp = "[6-9][0-9]{9}", message = "Enter a valid 10-digit Indian mobile number") String phone) {
+    }
+
+    public record PhoneOtpVerifyRequest(
+            @NotBlank @Pattern(regexp = "[6-9][0-9]{9}", message = "Enter a valid 10-digit Indian mobile number") String phone,
+            @NotBlank @Pattern(regexp = "[0-9]{6}", message = "OTP must be six digits") String otp) {
+    }
+
+    public record PhoneOtpResponse(boolean demoOtpEnabled, String demoOtp, int resendAfterSeconds, String message) {
     }
 
     public record ProfileUpdateRequest(
@@ -51,7 +65,8 @@ public final class AuthModels {
             String emergencyContactName,
             String emergencyContactPhone,
             String allergiesNote,
-            boolean demo) {
+            boolean demo,
+            boolean phoneVerified) {
     }
 
     public record AuthResponse(String accessToken, String tokenType, long expiresInSeconds, UserProfile user) {
@@ -74,10 +89,11 @@ public final class AuthModels {
             String emergencyContactName,
             String emergencyContactPhone,
             String allergiesNote,
-            boolean demo) {
+            boolean demo,
+            boolean phoneVerified) {
         public UserProfile profile() {
             return new UserProfile(id, email, fullName, phone, role, hospitalId, authProvider,
-                    bloodGroup, emergencyContactName, emergencyContactPhone, allergiesNote, demo);
+                    bloodGroup, emergencyContactName, emergencyContactPhone, allergiesNote, demo, phoneVerified);
         }
     }
 }

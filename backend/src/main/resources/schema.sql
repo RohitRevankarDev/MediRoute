@@ -89,6 +89,7 @@ CREATE TABLE IF NOT EXISTS users (
     password_hash VARCHAR(100) NULL,
     full_name VARCHAR(160) NOT NULL,
     phone VARCHAR(40) NULL,
+    phone_verified BOOLEAN NOT NULL DEFAULT FALSE,
     role VARCHAR(24) NOT NULL,
     auth_provider VARCHAR(16) NOT NULL,
     google_sub VARCHAR(255) NULL,
@@ -105,6 +106,16 @@ CREATE TABLE IF NOT EXISTS users (
     UNIQUE KEY uq_users_email (email),
     UNIQUE KEY uq_users_google_sub (google_sub),
     INDEX idx_users_role_hospital (role, hospital_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+CREATE TABLE IF NOT EXISTS phone_otp_verifications (
+    phone VARCHAR(16) PRIMARY KEY,
+    full_name VARCHAR(160) NOT NULL,
+    code_hash CHAR(64) NOT NULL,
+    requested_at DATETIME(3) NOT NULL,
+    expires_at DATETIME(3) NOT NULL,
+    attempts INT NOT NULL DEFAULT 0,
+    INDEX idx_phone_otp_expiry (expires_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
 CREATE TABLE IF NOT EXISTS dispatch_requests (
@@ -124,7 +135,10 @@ CREATE TABLE IF NOT EXISTS dispatch_requests (
     assigned_at DATETIME(3) NULL,
     pickup_at DATETIME(3) NULL,
     completed_at DATETIME(3) NULL,
-    workflow_status VARCHAR(20) NULL,
+    workflow_status VARCHAR(30) NULL,
+    boarded_at DATETIME(3) NULL,
+    cancel_reason VARCHAR(120) NULL,
+    cancelled_at DATETIME(3) NULL,
     requested_at DATETIME(3) NULL,
     last_escalated_at DATETIME(3) NULL,
     accepted_at DATETIME(3) NULL,

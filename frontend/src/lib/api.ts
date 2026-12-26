@@ -176,6 +176,16 @@ export const api = {
   hospitalState: () => request<CityState>("/api/hospital/state"),
   publicCity: () => request<CityState>("/api/city", undefined, REQUEST_TIMEOUT_MS, false),
   auth: {
+    requestPhoneOtp: (body: { fullName: string; phone: string }) =>
+      request<{ demoOtpEnabled: boolean; demoOtp: string | null; resendAfterSeconds: number; message: string }>(
+        "/api/auth/phone/request-otp", { method: "POST", ...jsonBody(body) }, REQUEST_TIMEOUT_MS, false),
+    verifyPhoneOtp: async (body: { phone: string; otp: string }) => {
+      const response = await request<AuthResponse>("/api/auth/phone/verify-otp", {
+        method: "POST", ...jsonBody(body),
+      }, REQUEST_TIMEOUT_MS, false);
+      saveAuth(response);
+      return response;
+    },
     register: async (body: {
       fullName: string;
       email: string;
@@ -309,7 +319,7 @@ export const api = {
     );
   },
   createRequest: (body: CreateRequestInput, idempotencyKey = newIdempotencyKey()) =>
-    request<DispatchOutcome>("/api/requests", {
+    request<DispatchOutcome>("/api/dispatch", {
       method: "POST",
       ...jsonBody(body),
       headers: { "Content-Type": "application/json", "Idempotency-Key": idempotencyKey },
@@ -345,10 +355,10 @@ export const api = {
       `/api/requests/${requestId}/decline`,
       { method: "PATCH" },
     ),
-  advanceHospitalRequest: (requestId: number) =>
+  advanceHospitalRequest: (requestId: number, status: "EN_ROUTE_TO_HOSPITAL" | "COMPLETED" = "COMPLETED") =>
     request<TrackPayload>(`/api/requests/${requestId}/status`, {
       method: "PATCH",
-      ...jsonBody({ status: "COMPLETED" }),
+      ...jsonBody({ status }),
     }),
   updateSimulationSpeed: (requestId: number, multiplier: 1 | 2 | 5) =>
     request<TrackPayload>(`/api/requests/${requestId}/simulation-speed`, {
@@ -362,8 +372,10 @@ export const api = {
     method: "PATCH",
     ...jsonBody({ status }),
   }),
-  cancelHospitalRequest: (requestId: number) =>
-    request<TrackPayload>(`/api/requests/${requestId}/cancel${ownerQuery()}`, { method: "POST" }),
+  cancelHospitalRequest: (requestId: number, reason?: string) =>
+    request<TrackPayload>(`/api/dispatch/${requestId}/cancel`, {
+      method: "POST", ...jsonBody({ reason }),
+    }),
   updatePatientDetails: (
     requestId: number,
     body: { patientDisplayName?: string; patientContactPhone?: string; patientGateNote?: string },

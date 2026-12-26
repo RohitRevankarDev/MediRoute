@@ -517,6 +517,9 @@ export default function DispatchWorkspace({ initialMode = "patient" }: { initial
     facility: NearbyFacilityItem,
     options: { bedType?: "ICU_BED" | "GENERAL_BED"; bloodGroup?: string; idempotencyKey?: string },
   ): Promise<number | null> => {
+    if (authUser?.role !== "PATIENT" || !authUser.phoneVerified) {
+      throw new Error("Verify your mobile number before booking an ambulance.");
+    }
     if (!snapshot || !patientLocation) throw new Error("Wait for the city data and select a location before requesting an ambulance.");
     const outcome = await api.createRequest({
       requestType: "EMERGENCY",
@@ -527,7 +530,6 @@ export default function DispatchWorkspace({ initialMode = "patient" }: { initial
       ...(options.bloodGroup ? { reqItemCode: `BLOOD_${options.bloodGroup}` } : {}),
       engineMode: snapshot.activeEngineMode,
       clientSessionId: patientSessionId,
-      ...(authUser?.role === "PATIENT" ? {} : { guestSessionId: patientSessionId }),
     });
     void refreshState();
     if (outcome.requestId === null) throw new Error(outcome.message ?? "The backend did not return a request id.");
@@ -538,6 +540,9 @@ export default function DispatchWorkspace({ initialMode = "patient" }: { initial
     facility: NearbyFacilityItem,
     idempotencyKey: string,
   ): Promise<TrackPayload> => {
+    if (authUser?.role !== "PATIENT" || !authUser.phoneVerified) {
+      throw new Error("Verify your mobile number before sending SOS.");
+    }
     if (!snapshot || !patientLocation || !patientSessionId) {
       throw new Error("Wait for city data, patient location, and session setup before sending SOS.");
     }
@@ -549,7 +554,6 @@ export default function DispatchWorkspace({ initialMode = "patient" }: { initial
       engineMode: snapshot.activeEngineMode,
       hospitalDeskFlow: true,
       clientSessionId: patientSessionId,
-      ...(authUser?.role === "PATIENT" ? {} : { guestSessionId: patientSessionId }),
       patientLat: patientLocation.lat,
       patientLng: patientLocation.lng,
       accuracyMeters: locationAccuracyMeters ?? undefined,
@@ -593,12 +597,18 @@ export default function DispatchWorkspace({ initialMode = "patient" }: { initial
     setPatientDispatch(updated);
   }, [patientDispatch]);
 
-  const cancelPatientDispatch = useCallback(async (requestId: number) => {
-    await api.cancelHospitalRequest(requestId);
-    setPatientDispatch(null);
-    setSelectedRequestId(null);
+  const cancelPatientDispatch = useCallback(async (requestId: number, reason: string) => {
+    const cancelled = await api.cancelHospitalRequest(requestId, reason);
+    setPatientDispatch(cancelled);
     void refreshState();
   }, [refreshState]);
+
+  const advancePatientDispatch = useCallback(async (status: "EN_ROUTE_TO_HOSPITAL" | "COMPLETED") => {
+    if (!patientDispatch) throw new Error("The active dispatch could not be loaded.");
+    const updated = await api.advanceHospitalRequest(patientDispatch.requestId, status);
+    setPatientDispatch(updated);
+    void refreshState();
+  }, [patientDispatch, refreshState]);
 
   const startNewPatientSession = useCallback(() => {
     const sessionId = typeof crypto !== "undefined" && "randomUUID" in crypto
@@ -994,6 +1004,8 @@ export default function DispatchWorkspace({ initialMode = "patient" }: { initial
               onPayment={updatePatientPayment}
               onOrderMedicine={createMedicineRequest}
               signedInUser={authUser}
+              onAuthUser={setAuthUser}
+              onAdvanceDispatch={advancePatientDispatch}
               onUpdatePatientDetails={updatePatientDetails}
             />
           ) : (

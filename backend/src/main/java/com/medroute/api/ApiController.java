@@ -222,13 +222,24 @@ public class ApiController {
                 .body(tile.get());
     }
 
-    @PostMapping("/requests")
+    @PostMapping({"/requests", "/dispatch"})
     public ResponseEntity<DispatchOutcome> createRequest(
             @RequestHeader(name = "Idempotency-Key", required = false) String idempotencyKey,
             @Valid @RequestBody CreateRequestBody body,
             Authentication authentication) {
         CurrentUser caller = CurrentUser.from(authentication);
+        if (caller == null) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Verify your mobile number before booking.");
+        }
         PatientRequestDetails patientDetails = patientRequestDetails(body, caller);
+        if ("PATIENT".equals(caller.role())) {
+            if (!authService.hasVerifiedPhone(caller.id())) {
+                throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Verify your mobile number before booking.");
+            }
+            DispatchOutcome existing = dispatchService.findActivePatientRequest(
+                    caller.id(), patientDetails.patientContactPhone());
+            if (existing != null) return ResponseEntity.accepted().body(existing);
+        }
         requireKnownEntity("SELECT COUNT(*) FROM junctions WHERE id = ?",
                 body.originJunctionId(), "Origin junction");
         String key = idempotencyKey == null ? UUID.randomUUID().toString() : idempotencyKey;
@@ -377,9 +388,27 @@ public class ApiController {
     public Map<String, Object> cancelHospitalRequest(
             @PathVariable long requestId,
             @RequestParam(required = false) String guestSessionId,
+            @Valid @RequestBody(required = false) CancelDispatchBody body,
             Authentication authentication) {
         requireOwnerOrStaff(requestId, authentication, guestSessionId);
-        dispatchService.cancelHospitalRequest(requestId);
+        dispatchService.cancelHospitalRequest(requestId, body == null ? null : body.reason());
+        Map<String, Object> track = simulationService.getTrackPayload(requestId);
+        liveWebSocketHandler.broadcast("dispatch_update", simulationService.getDispatchUpdatePayload(requestId));
+        liveWebSocketHandler.broadcast("state_snapshot", simulationService.getFullStateSnapshot());
+        return track;
+    }
+
+    @PostMapping("/dispatch/{requestId}/cancel")
+    public Map<String, Object> cancelPatientDispatch(
+            @PathVariable long requestId,
+            @Valid @RequestBody(required = false) CancelDispatchBody body,
+            Authentication authentication) {
+        CurrentUser caller = requireCaller(authentication);
+        if (!"PATIENT".equals(caller.role())) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Only the patient can cancel this dispatch.");
+        }
+        requirePatientOwner(requestId, caller, null);
+        dispatchService.cancelHospitalRequest(requestId, body == null ? null : body.reason());
         Map<String, Object> track = simulationService.getTrackPayload(requestId);
         liveWebSocketHandler.broadcast("dispatch_update", simulationService.getDispatchUpdatePayload(requestId));
         liveWebSocketHandler.broadcast("state_snapshot", simulationService.getFullStateSnapshot());
@@ -406,11 +435,12 @@ public class ApiController {
             @Valid @RequestBody PatientDetailsRequest body,
             Authentication authentication) {
         CurrentUser caller = CurrentUser.from(authentication);
-        PatientRequestDetails details = caller != null && "PATIENT".equals(caller.role())
-                ? new PatientRequestDetails(caller.id(), null,
-                body.patientDisplayName(), body.patientContactPhone(), null, body.patientGateNote())
-                : new PatientRequestDetails(null, requireGuestSessionId(guestSessionId),
-                body.patientDisplayName(), body.patientContactPhone(), null, body.patientGateNote());
+        if (caller == null || !"PATIENT".equals(caller.role())) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Patient access is required.");
+        }
+        UserProfile profile = authService.getProfile(caller.id());
+        PatientRequestDetails details = new PatientRequestDetails(caller.id(), null,
+                profile.fullName(), profile.phone(), null, body.patientGateNote());
         requirePatientOwner(requestId, caller, details.guestSessionId());
         dispatchService.updatePatientDetails(requestId, details);
         Map<String, Object> track = simulationService.getTrackPayload(requestId);
@@ -694,6 +724,9 @@ public class ApiController {
     }
 
     public record HospitalStatusBody(@NotNull String status) {
+    }
+
+    public record CancelDispatchBody(@Size(max = 120) String reason) {
     }
 
     public record HospitalPaymentBody(@NotBlank String status) {

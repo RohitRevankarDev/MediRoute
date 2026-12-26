@@ -358,6 +358,9 @@ export interface TrackPayload {
   dispatchedAt: string | null;
   arrivingAt: string | null;
   arrivedAt: string | null;
+  boardedAt?: string | null;
+  cancelReason?: string | null;
+  cancelledAt?: string | null;
   hospitalId: number | null;
   hospitalName: string | null;
   hospitalPhone: string | null;
@@ -489,6 +492,7 @@ export interface UserProfile {
   emergencyContactPhone: string | null;
   allergiesNote: string | null;
   demo: boolean;
+  phoneVerified: boolean;
 }
 
 export interface AuthResponse {

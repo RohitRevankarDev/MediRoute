@@ -54,6 +54,6 @@ class AuthServiceTest {
     private static StoredUser user(boolean demo, String passwordHash) {
         return new StoredUser(12, "desk.demo@medroute.local", passwordHash, "Demo Hospital Desk",
                 "DEMO ONLY", "HOSPITAL_DESK", "LOCAL", null, 7,
-                null, null, null, null, demo);
+                null, null, null, null, demo, false);
     }
 }

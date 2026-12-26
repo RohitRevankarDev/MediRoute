@@ -21,14 +21,25 @@ public final class DispatchTrackingSchemaMigration {
 
     @PostConstruct
     public void addDispatchTrackingColumns() {
+        Boolean phoneVerifiedExists = jdbcTemplate.query(
+                "SELECT COUNT(*) > 0 FROM information_schema.columns WHERE table_schema = DATABASE() " +
+                        "AND table_name = 'users' AND column_name = 'phone_verified'",
+                resultSet -> resultSet.next() && resultSet.getBoolean(1));
+        if (!Boolean.TRUE.equals(phoneVerifiedExists)) {
+            jdbcTemplate.execute("ALTER TABLE users ADD COLUMN phone_verified BOOLEAN NOT NULL DEFAULT FALSE");
+        }
+        jdbcTemplate.execute("ALTER TABLE dispatch_requests MODIFY COLUMN workflow_status VARCHAR(30) NULL");
         Map<String, String> columns = new LinkedHashMap<>();
-        columns.put("workflow_status", "VARCHAR(20) NULL");
+        columns.put("workflow_status", "VARCHAR(30) NULL");
         columns.put("requested_at", "DATETIME(3) NULL");
         columns.put("last_escalated_at", "DATETIME(3) NULL");
         columns.put("accepted_at", "DATETIME(3) NULL");
         columns.put("dispatched_at", "DATETIME(3) NULL");
         columns.put("arriving_at", "DATETIME(3) NULL");
         columns.put("arrived_at", "DATETIME(3) NULL");
+        columns.put("boarded_at", "DATETIME(3) NULL");
+        columns.put("cancel_reason", "VARCHAR(120) NULL");
+        columns.put("cancelled_at", "DATETIME(3) NULL");
         columns.put("hospital_id", "INT NULL");
         columns.put("hospital_name", "VARCHAR(180) NULL");
         columns.put("hospital_phone", "VARCHAR(40) NULL");

@@ -93,6 +93,10 @@ public class AuthService {
         return user.profile();
     }
 
+    public boolean hasVerifiedPhone(long userId) {
+        return users.findVerifiedPhoneById(userId);
+    }
+
     public UserProfile updateProfile(long userId, ProfileUpdateRequest request) {
         users.updatePatientProfile(userId, request.fullName().trim(), optional(request.phone()),
                 optional(request.bloodGroup()), optional(request.emergencyContactName()),

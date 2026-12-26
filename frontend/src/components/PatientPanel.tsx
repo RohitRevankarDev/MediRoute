@@ -2,7 +2,7 @@
 
 import { AlertTriangle, ArrowUpRight, Check, ChevronDown, Clock3, Copy, LocateFixed, MapPin, Navigation, Phone, Pill, Search, ShieldCheck, Siren, Truck } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { searchAddress } from "@/lib/api";
+import { api, searchAddress } from "@/lib/api";
 import { APP_NAME } from "@/lib/brand";
 import type { CityBounds } from "@/lib/geoAnimation";
 import { getRealRoadRoute, type RealRoadAlternative } from "@/lib/realRoadRoute";
@@ -44,11 +44,13 @@ interface PatientPanelProps {
   }) => Promise<number | null>;
   dispatch: TrackPayload | null;
   onCreateSos: (facility: NearbyFacilityItem, idempotencyKey: string) => Promise<TrackPayload>;
-  onCancelDispatch: (requestId: number) => Promise<void>;
+  onCancelDispatch: (requestId: number, reason: string) => Promise<void>;
   onStartNewRequest: () => void;
   onPayment: (status: "PAID_UPI_DEMO" | "PAID_CASH" | "COVERED_FREE") => Promise<void>;
   onOrderMedicine: (facility: NearbyFacilityItem, itemCode: string) => Promise<number>;
   signedInUser: UserProfile | null;
+  onAuthUser: (user: UserProfile) => void;
+  onAdvanceDispatch: (status: "EN_ROUTE_TO_HOSPITAL" | "COMPLETED") => Promise<void>;
   onUpdatePatientDetails: (details: {
     patientDisplayName?: string;
     patientContactPhone?: string;
@@ -69,7 +71,7 @@ function formatDistance(distanceKm: number): string {
 
 function formatLocalTime(value: string | null): string {
   return value
-    ? new Date(value).toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit", hour12: true })
+    ? new Date(value).toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit", second: "2-digit", hour12: true })
     : "—";
 }
 
@@ -112,6 +114,8 @@ export default function PatientPanel({
   onPayment,
   onOrderMedicine,
   signedInUser,
+  onAuthUser,
+  onAdvanceDispatch,
   onUpdatePatientDetails,
 }: PatientPanelProps) {
   const [activeTab, setActiveTab] = useState<"emergency" | "non_emergency">("emergency");
@@ -144,6 +148,17 @@ export default function PatientPanel({
   const [savingPatientDetails, setSavingPatientDetails] = useState(false);
   const [trackingSheetExpanded, setTrackingSheetExpanded] = useState(false);
   const sheetTouchStart = useRef<number | null>(null);
+  const [phoneAuthOpen, setPhoneAuthOpen] = useState(false);
+  const [phoneAuthName, setPhoneAuthName] = useState("");
+  const [phoneAuthDigits, setPhoneAuthDigits] = useState("");
+  const [phoneOtp, setPhoneOtp] = useState("");
+  const [phoneOtpRequested, setPhoneOtpRequested] = useState(false);
+  const [phoneOtpBusy, setPhoneOtpBusy] = useState(false);
+  const [phoneOtpError, setPhoneOtpError] = useState("");
+  const [phoneOtpMessage, setPhoneOtpMessage] = useState("");
+  const [cancelConfirmOpen, setCancelConfirmOpen] = useState(false);
+  const [cancelReason, setCancelReason] = useState("No longer needed");
+  const [advanceBusy, setAdvanceBusy] = useState(false);
   const [patientDetailsMessage, setPatientDetailsMessage] = useState("");
   const [patientDetailsError, setPatientDetailsError] = useState("");
   const [holdProgress, setHoldProgress] = useState(0);
@@ -163,9 +178,11 @@ export default function PatientPanel({
   const dispatchId = dispatch?.requestId ?? null;
   const isTrackingFocus = Boolean(dispatch && [
     "REQUESTED", "ESCALATED", "DECLINED", "ACCEPTED", "DISPATCHED", "ARRIVING",
-    "ARRIVED", "COMPLETED", "PAYMENT_PENDING",
+    "ARRIVED", "EN_ROUTE_TO_HOSPITAL", "COMPLETED", "CANCELLED", "PAYMENT_PENDING",
   ].includes(workflowStatus));
   const isCompleted = workflowStatus === "COMPLETED";
+  const isCancelled = workflowStatus === "CANCELLED";
+  const isOnHospitalLeg = workflowStatus === "EN_ROUTE_TO_HOSPITAL";
 
   useEffect(() => {
     setPatientDisplayName(dispatch?.patientDisplayName ?? "");
@@ -306,7 +323,53 @@ export default function PatientPanel({
     setLocationMessage("Location selected.");
   };
 
+  const ensureVerifiedCaller = () => {
+    if (signedInUser?.role === "PATIENT" && signedInUser.phoneVerified && signedInUser.phone) return true;
+    setPhoneAuthName(signedInUser?.fullName ?? patientDisplayName);
+    setPhoneAuthDigits((signedInUser?.phone ?? patientContactPhone).replace(/^\+91/, "").replace(/\D/g, ""));
+    setPhoneAuthOpen(true);
+    setPhoneOtpError("");
+    return false;
+  };
+
+  const requestPhoneCode = async (event?: FormEvent<HTMLFormElement>) => {
+    event?.preventDefault();
+    if (phoneOtpBusy) return;
+    setPhoneOtpBusy(true);
+    setPhoneOtpError("");
+    try {
+      const response = await api.auth.requestPhoneOtp({ fullName: phoneAuthName.trim(), phone: phoneAuthDigits });
+      setPhoneOtpRequested(true);
+      setPhoneOtpMessage(response.message);
+    } catch (error) {
+      setPhoneOtpError(error instanceof Error ? error.message : "OTP could not be sent.");
+    } finally {
+      setPhoneOtpBusy(false);
+    }
+  };
+
+  const verifyPhoneCode = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (phoneOtpBusy) return;
+    setPhoneOtpBusy(true);
+    setPhoneOtpError("");
+    try {
+      const response = await api.auth.verifyPhoneOtp({ phone: phoneAuthDigits, otp: phoneOtp });
+      onAuthUser(response.user);
+      setPatientDisplayName(response.user.fullName);
+      setPatientContactPhone(response.user.phone ?? "");
+      setPhoneAuthOpen(false);
+      setPhoneOtpRequested(false);
+      setPhoneOtpMessage("");
+    } catch (error) {
+      setPhoneOtpError(error instanceof Error ? error.message : "Phone verification failed.");
+    } finally {
+      setPhoneOtpBusy(false);
+    }
+  };
+
   const handleRequest = async (facility: NearbyFacilityItem) => {
+    if (!ensureVerifiedCaller()) return;
     const key = facility.placeId ?? String(facility.facilityId);
     if (lockedRequests.current.has(key)) return;
     lockedRequests.current.add(key);
@@ -336,6 +399,7 @@ export default function PatientPanel({
   const sortedHospitals = sortedResults.filter((facility) => facility.facilityType === "HOSPITAL");
 
   const startSos = async (preferredFacility?: NearbyFacilityItem) => {
+    if (!ensureVerifiedCaller()) return;
     if (!location || originJunctionId === null || sortedHospitals.length === 0) {
       setSosError("Choose a location and wait for nearby hospitals before sending SOS.");
       return;
@@ -393,15 +457,21 @@ export default function PatientPanel({
 
   const cancelDispatch = async () => {
     if (!dispatch || cancellingSos) return;
+    setCancelConfirmOpen(false);
     setCancellingSos(true);
     setSosError("");
     try {
-      await onCancelDispatch(dispatch.requestId);
+      await onCancelDispatch(dispatch.requestId, cancelReason);
     } catch (error) {
       setSosError(error instanceof Error ? error.message : "The request could not be cancelled.");
     } finally {
       setCancellingSos(false);
     }
+  };
+
+  const confirmCancelDispatch = () => {
+    if (!dispatch || cancellingSos) return;
+    setCancelConfirmOpen(true);
   };
 
   const copyLiveStatus = async () => {
@@ -508,8 +578,6 @@ export default function PatientPanel({
     setPatientDetailsError("");
     try {
       await onUpdatePatientDetails({
-        patientDisplayName,
-        patientContactPhone,
         patientGateNote,
       });
       setPatientDetailsMessage("Details shared with the response desk.");
@@ -545,7 +613,9 @@ export default function PatientPanel({
         </div>
         {isTrackingFocus
           ? <div className="tracking-sheet-actions">
-            <button type="button" className="tracking-sheet-call" onClick={() => showDemoAction("Call Hospital Desk")}><Phone size={13} /> Call</button>
+                  <button type="button" className="tracking-sheet-call" onClick={() => showDemoAction("Call Crew")}><Phone size={13} /> Call Crew</button>
+            {["REQUESTED", "ESCALATED", "DECLINED", "ACCEPTED", "DISPATCHED", "ARRIVING", "ARRIVED"].includes(workflowStatus) &&
+              <button type="button" className="tracking-sheet-cancel" onClick={confirmCancelDispatch}>Cancel</button>}
             <button type="button" className="tracking-sheet-details" aria-expanded={trackingSheetExpanded} onClick={() => setTrackingSheetExpanded((expanded) => !expanded)}>{trackingSheetExpanded ? "Collapse" : "Details"} <ChevronDown size={13} /></button>
           </div>
           : <div className="patient-header-actions">
@@ -664,17 +734,13 @@ export default function PatientPanel({
               {signedInUser?.role === "PATIENT" && (
                 <span className="tracking-auth-chip">Signed in as {signedInUser.fullName}</span>
               )}
-              {!signedInUser && !isCompleted && (
+              {signedInUser?.role === "PATIENT" && !isCompleted && !isCancelled && (
                 <form className="guest-patient-details" onSubmit={(event) => void savePatientDetails(event)}>
-                  <div><strong>Help the crew find you</strong><small>Optional details · never delays dispatch</small></div>
-                  <input aria-label="Your name (optional)" placeholder="Your name (optional)" maxLength={160}
-                    value={patientDisplayName} onChange={(event) => setPatientDisplayName(event.target.value)} />
-                  <input aria-label="Phone (optional)" placeholder="Phone (optional)" maxLength={40}
-                    value={patientContactPhone} onChange={(event) => setPatientContactPhone(event.target.value)} />
+                  <div><strong>Verified contact</strong><small>{signedInUser.fullName} · {signedInUser.phone}</small></div>
                   <input aria-label="Gate or entrance note (optional)" placeholder="Gate / entrance note (optional)" maxLength={200}
                     value={patientGateNote} onChange={(event) => setPatientGateNote(event.target.value)} />
                   <button type="submit" className="button button-outline button-small" disabled={savingPatientDetails}>
-                    {savingPatientDetails ? "Saving…" : "Share details with desk"}
+                    {savingPatientDetails ? "Saving…" : "Save gate note"}
                   </button>
                   {patientDetailsMessage && <small role="status">{patientDetailsMessage}</small>}
                   {patientDetailsError && <small className="field-error" role="alert">{patientDetailsError}</small>}
@@ -692,7 +758,7 @@ export default function PatientPanel({
                       : <>If unanswered, this request automatically escalates to the next nearest hospital or Control Room in <strong className="tracking-escalation-clock">{escalationSecondsRemaining > 0 ? formatElapsed(escalationSecondsRemaining) : "now"}</strong>.</>}
                   </p>
                   <div className="tracking-action-row">
-                    <button type="button" className="button button-outline button-small" disabled={cancellingSos} onClick={() => void cancelDispatch()}>
+                    <button type="button" className="button button-outline button-small" disabled={cancellingSos} onClick={confirmCancelDispatch}>
                       {cancellingSos ? "Cancelling…" : "Cancel Request"}
                     </button>
                     <button type="button" className="button button-danger button-small" onClick={() => showDemoAction("Call 108")}><Phone size={13} /> Call 108 · Demo</button>
@@ -729,20 +795,33 @@ export default function PatientPanel({
                   <button type="button" className="button button-primary" onClick={onStartNewRequest}>Start New Request</button>
                   <button type="button" className="button button-outline button-small" onClick={onStartNewRequest}>Back to Nearby Care</button>
                 </div>
+              ) : isCancelled ? (
+                <div className="tracking-arrived-state">
+                  <div className="tracking-arrived-icon"><Check size={25} /></div>
+                  <h2>Request cancelled</h2>
+                  <p>{dispatch.cancelReason ? `Reason: ${dispatch.cancelReason}` : "The ambulance was released."}</p>
+                  <button type="button" className="button button-primary" onClick={onStartNewRequest}>Book New Ambulance</button>
+                  <button type="button" className="button button-outline button-small" onClick={onStartNewRequest}>Back to Map</button>
+                </div>
               ) : hasReached ? (
                 <div className="tracking-arrived-state">
                   <div className="tracking-arrived-icon"><Check size={25} /></div>
                   <h2>Ambulance has arrived</h2>
-                  <p>Accepted at {formatLocalTime(dispatch.acceptedAt)} · Arrived at {formatLocalTime(dispatch.arrivedAt)}</p>
+                  <p>Crew reached you. Confirm pickup when everyone is ready to travel.</p>
                   <strong>Arrived in {formatElapsed(responseSeconds)}</strong>
-                  <button type="button" className="button button-primary" onClick={onStartNewRequest}>Start New Request</button>
-                  <button type="button" className="button button-outline button-small" onClick={onStartNewRequest}>Back to Nearby Care</button>
+                  <button type="button" className="button button-primary" disabled={advanceBusy} onClick={async () => {
+                    setAdvanceBusy(true);
+                    try { await onAdvanceDispatch("EN_ROUTE_TO_HOSPITAL"); }
+                    catch (error) { setSosError(error instanceof Error ? error.message : "The trip could not be started."); }
+                    finally { setAdvanceBusy(false); }
+                  }}>{advanceBusy ? "Starting trip…" : "Confirm Pickup · Heading to Hospital"}</button>
+                  <button type="button" className="button button-outline button-small" disabled={cancellingSos} onClick={confirmCancelDispatch}>Cancel before boarding</button>
                 </div>
               ) : (
                 <>
                   <div className="tracking-eta-hero">
-                    <span className="eyebrow"><Truck size={14} /> LIVE AMBULANCE TRACKING</span>
-                    <h2>{arrivingNow ? "Arriving now" : `Arriving in ${Math.ceil(etaSeconds / 60)} min${Math.ceil(etaSeconds / 60) === 1 ? "" : "s"}`}</h2>
+                    <span className="eyebrow"><Truck size={14} /> {isOnHospitalLeg ? "TRIP TO HOSPITAL" : "LIVE AMBULANCE TRACKING"}</span>
+                    <h2>{isOnHospitalLeg ? `Heading to ${dispatch.hospitalName ?? "hospital"}` : arrivingNow ? "Arriving now" : `Arriving in ${Math.ceil(etaSeconds / 60)} min${Math.ceil(etaSeconds / 60) === 1 ? "" : "s"}`}</h2>
                     {etaSeconds < 600 && !arrivingNow && <strong className="tracking-countdown">{formatElapsed(etaSeconds)}</strong>}
                     <div className="tracking-meta-row">
                       <span>Accepted at {formatLocalTime(dispatch.acceptedAt)}</span>
@@ -794,7 +873,7 @@ export default function PatientPanel({
                   </div>
                   <p className="tracking-guidance">{guidance}</p>
                   {["ACCEPTED", "DISPATCHED", "ARRIVING"].includes(workflowStatus) && (
-                    <button type="button" className="button button-outline button-small" disabled={cancellingSos} onClick={() => void cancelDispatch()}>
+                    <button type="button" className="button button-outline button-small" disabled={cancellingSos} onClick={confirmCancelDispatch}>
                       {cancellingSos ? "Cancelling…" : "Cancel Request"}
                     </button>
                   )}
@@ -959,6 +1038,39 @@ export default function PatientPanel({
 
       <p className="panel-footnote">Facility ETAs use the dispatch road graph.</p>
       </>}
+      {phoneAuthOpen && <div className="medroute-modal-backdrop" role="presentation">
+        <section className="medroute-verify-modal" role="dialog" aria-modal="true" aria-labelledby="phone-verify-title">
+          <button type="button" className="medroute-modal-close" aria-label="Close verification" onClick={() => setPhoneAuthOpen(false)}>×</button>
+          <span className="eyebrow">BEFORE BOOKING</span>
+          <h2 id="phone-verify-title">Verify your mobile number</h2>
+          <p>We’ll share this verified contact with the hospital and response crew.</p>
+          {!phoneOtpRequested ? <form onSubmit={(event) => void requestPhoneCode(event)}>
+            <label>Full name<input required minLength={2} maxLength={160} value={phoneAuthName} onChange={(event) => setPhoneAuthName(event.target.value)} autoComplete="name" /></label>
+            <label>Indian mobile number<input required inputMode="numeric" pattern="[6-9][0-9]{9}" maxLength={10} placeholder="10-digit mobile number" value={phoneAuthDigits} onChange={(event) => setPhoneAuthDigits(event.target.value.replace(/\D/g, "").slice(0, 10))} autoComplete="tel-national" /></label>
+            <button type="submit" className="button button-primary" disabled={phoneOtpBusy}>{phoneOtpBusy ? "Sending…" : "Send 6-digit OTP"}</button>
+          </form> : <form onSubmit={(event) => void verifyPhoneCode(event)}>
+            {phoneOtpMessage && <div className="demo-otp-banner" role="status">{phoneOtpMessage}</div>}
+            <label>6-digit OTP<input required inputMode="numeric" pattern="[0-9]{6}" maxLength={6} value={phoneOtp} onChange={(event) => setPhoneOtp(event.target.value.replace(/\D/g, "").slice(0, 6))} autoComplete="one-time-code" /></label>
+            <button type="submit" className="button button-primary" disabled={phoneOtpBusy}>{phoneOtpBusy ? "Verifying…" : "Verify and continue"}</button>
+            <button type="button" className="button button-outline button-small" disabled={phoneOtpBusy} onClick={() => void requestPhoneCode()}>Resend OTP</button>
+            <button type="button" className="button button-outline button-small" disabled={phoneOtpBusy} onClick={() => { setPhoneOtpRequested(false); setPhoneOtpMessage(""); }}>Change number</button>
+          </form>}
+          {phoneOtpError && <p className="field-error" role="alert">{phoneOtpError}</p>}
+          <a className="verify-emergency-call" href="tel:108"><Phone size={15} /> Life-threatening emergency? Call 108 directly (no login required)</a>
+        </section>
+      </div>}
+      {cancelConfirmOpen && <div className="medroute-modal-backdrop" role="presentation">
+        <section className="medroute-verify-modal cancel-confirm-modal" role="dialog" aria-modal="true" aria-labelledby="cancel-confirm-title">
+          <button type="button" className="medroute-modal-close" aria-label="Keep request" onClick={() => setCancelConfirmOpen(false)}>×</button>
+          <span className="eyebrow">DISPATCH #{dispatch?.requestId}</span>
+          <h2 id="cancel-confirm-title">Cancel ambulance request?</h2>
+          <p>The crew will be notified and the ambulance released.</p>
+          <label>Reason<select value={cancelReason} onChange={(event) => setCancelReason(event.target.value)}>
+            <option>No longer needed</option><option>Duplicate request</option><option>Wrong pickup location</option><option>Other</option>
+          </select></label>
+          <div className="medroute-modal-actions"><button type="button" className="button button-outline" onClick={() => setCancelConfirmOpen(false)}>Keep request</button><button type="button" className="button button-danger" disabled={cancellingSos} onClick={() => void cancelDispatch()}>{cancellingSos ? "Cancelling…" : "Confirm cancellation"}</button></div>
+        </section>
+      </div>}
     </aside>
   );
 }
