@@ -5,6 +5,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.support.GeneratedKeyHolder;
 import org.springframework.jdbc.support.KeyHolder;
 import org.springframework.stereotype.Repository;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.sql.PreparedStatement;
 import java.sql.Statement;
@@ -35,6 +36,37 @@ public class UserRepository {
 
     public StoredUser findPatientByPhone(String phone) {
         return findOne("WHERE phone = ? AND role = 'PATIENT'", phone);
+    }
+
+    @Transactional
+    public StoredUser createOrUpdatePhonePatient(String phone, String fullName) {
+        StoredUser existing = findPatientByPhone(phone);
+        if (existing != null) {
+            jdbcTemplate.update(
+                    "UPDATE users SET full_name = ?, phone_verified = TRUE, updated_at = UTC_TIMESTAMP(3) " +
+                            "WHERE id = ? AND role = 'PATIENT'",
+                    fullName, existing.id());
+            return findById(existing.id());
+        }
+        String email = "phone-" + phone + "@phone.medroute.local";
+        try {
+            jdbcTemplate.update(
+                    "INSERT INTO users (email, password_hash, full_name, phone, phone_verified, role, " +
+                            "auth_provider, is_demo, created_at, updated_at) " +
+                            "VALUES (?, NULL, ?, ?, TRUE, 'PATIENT', 'LOCAL', FALSE, UTC_TIMESTAMP(3), UTC_TIMESTAMP(3))",
+                    email, fullName, phone);
+        } catch (org.springframework.dao.DuplicateKeyException race) {
+            StoredUser createdByConcurrentRequest = findPatientByPhone(phone);
+            if (createdByConcurrentRequest == null) throw race;
+            jdbcTemplate.update(
+                    "UPDATE users SET full_name = ?, phone_verified = TRUE, updated_at = UTC_TIMESTAMP(3) " +
+                            "WHERE id = ? AND role = 'PATIENT'",
+                    fullName, createdByConcurrentRequest.id());
+            return findById(createdByConcurrentRequest.id());
+        }
+        StoredUser created = findByEmail(email);
+        if (created == null) throw new IllegalStateException("Phone account creation returned no user profile");
+        return created;
     }
 
     public boolean findVerifiedPhoneById(long id) {

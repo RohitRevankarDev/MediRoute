@@ -6841,12 +6841,13 @@ textarea:focus-visible {
   .workspace-body-tracking .side-panel-open { max-height: calc(100% - 16px); overflow-y: auto; }
   .workspace-body-tracking .side-panel:has(.is-sheet-expanded) { max-height: calc(100% - 16px); overflow-y: auto; }
   .workspace-body-tracking .patient-panel { padding: 12px 14px 18px; }
-  .patient-panel-tracking .panel-heading { position: relative; align-items: center; margin: 0 0 8px; padding-top: 7px; }
+  .patient-panel-tracking .panel-heading { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); align-items: center; gap: 7px; margin: 0 0 8px; padding-top: 7px; }
   .patient-panel-tracking .panel-heading::before { position: absolute; top: 5px; left: 50%; width: 34px; height: 4px; content: ""; background: #cbd8d0; border-radius: 999px; transform: translateX(-50%); }
   .patient-panel-tracking .panel-heading .eyebrow, .patient-panel-tracking .panel-heading p { display: none; }
-  .patient-panel-tracking .panel-heading h1 { margin: 0; font-size: 13px; }
-  .tracking-sheet-actions { display: flex; align-items: center; gap: 6px; }
-  .tracking-sheet-actions button { display: inline-flex; min-height: 32px; align-items: center; justify-content: center; gap: 5px; padding: 0 10px; color: #17684d; background: #f0faf4; border: 1px solid #cfe9db; border-radius: 999px; font-size: 10px; font-weight: 730; }
+  .patient-panel-tracking .panel-heading h1 { margin: 0; font-size: 14px; line-height: 1.2; }
+  .tracking-sheet-actions { display: flex; width: 100%; align-items: center; justify-content: space-between; gap: 4px; }
+  .tracking-sheet-actions button { display: inline-flex; min-width: 0; min-height: 30px; align-items: center; justify-content: center; gap: 4px; padding: 0 7px; color: #17684d; background: #f0faf4; border: 1px solid #cfe9db; border-radius: 999px; font-size: 9px; white-space: nowrap; font-weight: 730; }
+  .patient-panel-tracking .tracking-wait-state h2 { max-width: 100%; font-size: clamp(16px, 4.6vw, 19px); line-height: 1.24; overflow-wrap: anywhere; }
   .tracking-sheet-call { color: #fff !important; background: #0b8060 !important; border-color: #0b8060 !important; }
   .patient-panel-tracking .patient-tracking-card { gap: 8px; margin-top: 0; padding: 9px; }
   .patient-panel-tracking .tracking-status-banner { min-height: 28px; padding: 4px 8px; }

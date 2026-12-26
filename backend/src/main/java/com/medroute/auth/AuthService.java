@@ -3,6 +3,7 @@ package com.medroute.auth;
 import com.medroute.auth.AuthModels.AuthResponse;
 import com.medroute.auth.AuthModels.GoogleIdentity;
 import com.medroute.auth.AuthModels.LoginRequest;
+import com.medroute.auth.AuthModels.PatientPhoneSignInRequest;
 import com.medroute.auth.AuthModels.ProfileUpdateRequest;
 import com.medroute.auth.AuthModels.RegisterRequest;
 import com.medroute.auth.AuthModels.StoredUser;
@@ -58,6 +59,17 @@ public class AuthService {
                 || !passwordEncoder.matches(request.password(), user.passwordHash())) {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Email or password is incorrect.");
         }
+        return issue(user);
+    }
+
+    public AuthResponse signInPatientByPhone(PatientPhoneSignInRequest request) {
+        String phone = request.phone().replaceAll("\\D", "");
+        if (phone.startsWith("91") && phone.length() == 12) phone = phone.substring(2);
+        if (!phone.matches("[6-9][0-9]{9}")) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "Enter a valid 10-digit Indian mobile number.");
+        }
+        StoredUser user = users.createOrUpdatePhonePatient(phone, request.fullName().trim());
         return issue(user);
     }
 

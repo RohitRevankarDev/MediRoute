@@ -406,6 +406,8 @@ public class DispatchService {
             TrafficRoute trafficRoute = trafficRoutingService.route(
                     endpoints.hospitalLat(), endpoints.hospitalLng(),
                     endpoints.patientLat(), endpoints.patientLng());
+            trafficRoute = ensureUsableTrafficRoute(trafficRoute, endpoints.hospitalLat(), endpoints.hospitalLng(),
+                    endpoints.patientLat(), endpoints.patientLng());
             return acceptDynamicHospitalRequest(request, requestedAssignment, trafficRoute);
         }
 
@@ -534,8 +536,10 @@ public class DispatchService {
         }
         TrafficRoute trafficRoute = trafficRoutingService.route(
                 hospitalLat, hospitalLng, routing.patientLat(), routing.patientLng());
+        trafficRoute = ensureUsableTrafficRoute(trafficRoute, hospitalLat, hospitalLng,
+                routing.patientLat(), routing.patientLng());
         List<double[]> routeCoordinates = databaseRouteCoordinates(trafficRoute);
-        double distanceKm = Math.max(2.0, trafficRoute.distanceMeters() / 1000.0);
+        double distanceKm = Math.max(0.01, trafficRoute.distanceMeters() / 1000.0);
         int etaSeconds = Math.max(300, trafficRoute.liveDurationSeconds());
         Timestamp acceptedAt = Timestamp.from(Instant.now());
         double[] firstCoordinate = routeCoordinates.get(0);
@@ -562,7 +566,7 @@ public class DispatchService {
                         "last_traffic_refresh_at = ?, extended_eta_flag = ?, sim_speed_multiplier = ?, " +
                         "ambulance_lat = ?, ambulance_lng = ?, route_progress = 0, route_coords_json = ? " +
                         "WHERE id = ? AND workflow_status IN ('REQUESTED', 'ESCALATED')",
-                acceptedAt, acceptedAt, hospitalName, hospitalPhone,
+                acceptedAt, hospitalName, hospitalPhone,
                 unit.id(), vehicleNumber, ambulanceType, driverName, driverPhone, nurseName,
                 Math.max(300, etaSeconds), Math.max(330, etaSeconds + 30), acceptedAt,
                 Math.max(330, etaSeconds + 30), distanceKm, distanceKm,
@@ -605,13 +609,46 @@ public class DispatchService {
     }
 
     private static List<double[]> databaseRouteCoordinates(TrafficRoute route) {
-        if (route.routeCoords().size() < 2) {
-            throw new IllegalStateException("The traffic route did not include usable road geometry");
-        }
         List<double[]> coordinates = route.routeCoords().stream()
                 .map(point -> new double[]{point.get(1), point.get(0)})
                 .collect(java.util.stream.Collectors.toCollection(ArrayList::new));
         return ensureStagingPath(coordinates);
+    }
+
+    private static TrafficRoute ensureUsableTrafficRoute(
+            TrafficRoute route, double originLat, double originLng, double destinationLat, double destinationLng) {
+        if (route == null) throw new IllegalStateException("The traffic route could not be calculated");
+        List<List<Double>> coordinates = route.routeCoords();
+        if (coordinates != null && coordinates.size() >= 2
+                && coordinates.stream().allMatch(point -> point != null && point.size() >= 2
+                        && point.get(0) != null && point.get(1) != null
+                        && Double.isFinite(point.get(0)) && Double.isFinite(point.get(1)))) {
+            int distanceMeters = Math.max(1, route.distanceMeters());
+            int liveSeconds = Math.max(1, route.liveDurationSeconds());
+            int noTrafficSeconds = Math.max(1, route.noTrafficDurationSeconds());
+            return new TrafficRoute(coordinates, distanceMeters, liveSeconds, noTrafficSeconds,
+                    route.historicDurationSeconds(), Math.max(0, route.trafficDelaySeconds()),
+                    route.trafficLevel() == null ? "UNKNOWN" : route.trafficLevel(),
+                    route.trafficSource() == null ? "ESTIMATED_IST_PROFILE" : route.trafficSource(),
+                    route.trafficSegments() == null ? List.of() : route.trafficSegments());
+        }
+        double distanceMeters = haversineMeters(originLat, originLng, destinationLat, destinationLng);
+        int safeDistance = (int) Math.max(1, Math.ceil(distanceMeters));
+        int safeDuration = Math.max(1, (int) Math.ceil(distanceMeters / 8.0));
+        return new TrafficRoute(List.of(List.of(originLat, originLng), List.of(destinationLat, destinationLng)),
+                safeDistance, safeDuration, safeDuration, safeDuration, 0, "UNKNOWN",
+                "STRAIGHT_LINE_FALLBACK", List.of());
+    }
+
+    private static double haversineMeters(double lat1, double lng1, double lat2, double lng2) {
+        double firstLat = Math.toRadians(lat1);
+        double secondLat = Math.toRadians(lat2);
+        double deltaLat = secondLat - firstLat;
+        double deltaLng = Math.toRadians(lng2 - lng1);
+        double a = Math.sin(deltaLat / 2) * Math.sin(deltaLat / 2)
+                + Math.cos(firstLat) * Math.cos(secondLat)
+                * Math.sin(deltaLng / 2) * Math.sin(deltaLng / 2);
+        return 6_371_000.0 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
     }
 
     private DispatchOutcome acceptDynamicHospitalRequest(
@@ -703,7 +740,7 @@ public class DispatchService {
                 throw new IllegalStateException("The selected destination hospital could not be loaded");
             }
             List<double[]> routeCoordinates = databaseRouteCoordinates(trafficRoute);
-            double distanceKm = Math.max(2.0, trafficRoute.distanceMeters() / 1000.0);
+            double distanceKm = Math.max(0.01, trafficRoute.distanceMeters() / 1000.0);
             int etaSeconds = Math.max(300, trafficRoute.liveDurationSeconds());
             Timestamp acceptedAt = Timestamp.from(Instant.now());
             double[] firstCoordinate = routeCoordinates.get(0);

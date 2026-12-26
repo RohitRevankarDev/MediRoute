@@ -151,11 +151,8 @@ export default function PatientPanel({
   const [phoneAuthOpen, setPhoneAuthOpen] = useState(false);
   const [phoneAuthName, setPhoneAuthName] = useState("");
   const [phoneAuthDigits, setPhoneAuthDigits] = useState("");
-  const [phoneOtp, setPhoneOtp] = useState("");
-  const [phoneOtpRequested, setPhoneOtpRequested] = useState(false);
-  const [phoneOtpBusy, setPhoneOtpBusy] = useState(false);
-  const [phoneOtpError, setPhoneOtpError] = useState("");
-  const [phoneOtpMessage, setPhoneOtpMessage] = useState("");
+  const [phoneAuthBusy, setPhoneAuthBusy] = useState(false);
+  const [phoneAuthError, setPhoneAuthError] = useState("");
   const [cancelConfirmOpen, setCancelConfirmOpen] = useState(false);
   const [cancelReason, setCancelReason] = useState("No longer needed");
   const [advanceBusy, setAdvanceBusy] = useState(false);
@@ -328,43 +325,25 @@ export default function PatientPanel({
     setPhoneAuthName(signedInUser?.fullName ?? patientDisplayName);
     setPhoneAuthDigits((signedInUser?.phone ?? patientContactPhone).replace(/^\+91/, "").replace(/\D/g, ""));
     setPhoneAuthOpen(true);
-    setPhoneOtpError("");
+    setPhoneAuthError("");
     return false;
   };
 
-  const requestPhoneCode = async (event?: FormEvent<HTMLFormElement>) => {
-    event?.preventDefault();
-    if (phoneOtpBusy) return;
-    setPhoneOtpBusy(true);
-    setPhoneOtpError("");
-    try {
-      const response = await api.auth.requestPhoneOtp({ fullName: phoneAuthName.trim(), phone: phoneAuthDigits });
-      setPhoneOtpRequested(true);
-      setPhoneOtpMessage(response.message);
-    } catch (error) {
-      setPhoneOtpError(error instanceof Error ? error.message : "OTP could not be sent.");
-    } finally {
-      setPhoneOtpBusy(false);
-    }
-  };
-
-  const verifyPhoneCode = async (event: FormEvent<HTMLFormElement>) => {
+  const signInWithPhone = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (phoneOtpBusy) return;
-    setPhoneOtpBusy(true);
-    setPhoneOtpError("");
+    if (phoneAuthBusy) return;
+    setPhoneAuthBusy(true);
+    setPhoneAuthError("");
     try {
-      const response = await api.auth.verifyPhoneOtp({ phone: phoneAuthDigits, otp: phoneOtp });
+      const response = await api.auth.signInWithPhone({ fullName: phoneAuthName.trim(), phone: phoneAuthDigits });
       onAuthUser(response.user);
       setPatientDisplayName(response.user.fullName);
       setPatientContactPhone(response.user.phone ?? "");
       setPhoneAuthOpen(false);
-      setPhoneOtpRequested(false);
-      setPhoneOtpMessage("");
     } catch (error) {
-      setPhoneOtpError(error instanceof Error ? error.message : "Phone verification failed.");
+      setPhoneAuthError(error instanceof Error ? error.message : "Patient sign-in failed.");
     } finally {
-      setPhoneOtpBusy(false);
+      setPhoneAuthBusy(false);
     }
   };
 
@@ -1040,23 +1019,17 @@ export default function PatientPanel({
       </>}
       {phoneAuthOpen && <div className="medroute-modal-backdrop" role="presentation">
         <section className="medroute-verify-modal" role="dialog" aria-modal="true" aria-labelledby="phone-verify-title">
-          <button type="button" className="medroute-modal-close" aria-label="Close verification" onClick={() => setPhoneAuthOpen(false)}>×</button>
+          <button type="button" className="medroute-modal-close" aria-label="Close sign in" onClick={() => setPhoneAuthOpen(false)}>×</button>
           <span className="eyebrow">BEFORE BOOKING</span>
-          <h2 id="phone-verify-title">Verify your mobile number</h2>
-          <p>We’ll share this verified contact with the hospital and response crew.</p>
-          {!phoneOtpRequested ? <form onSubmit={(event) => void requestPhoneCode(event)}>
+          <h2 id="phone-verify-title">Patient sign in</h2>
+          <p>Enter your name and mobile number to continue. We’ll share this contact with the response crew.</p>
+          <form onSubmit={(event) => void signInWithPhone(event)}>
             <label>Full name<input required minLength={2} maxLength={160} value={phoneAuthName} onChange={(event) => setPhoneAuthName(event.target.value)} autoComplete="name" /></label>
-            <label>Indian mobile number<input required inputMode="numeric" pattern="[6-9][0-9]{9}" maxLength={10} placeholder="10-digit mobile number" value={phoneAuthDigits} onChange={(event) => setPhoneAuthDigits(event.target.value.replace(/\D/g, "").slice(0, 10))} autoComplete="tel-national" /></label>
-            <button type="submit" className="button button-primary" disabled={phoneOtpBusy}>{phoneOtpBusy ? "Sending…" : "Send 6-digit OTP"}</button>
-          </form> : <form onSubmit={(event) => void verifyPhoneCode(event)}>
-            {phoneOtpMessage && <div className="demo-otp-banner" role="status">{phoneOtpMessage}</div>}
-            <label>6-digit OTP<input required inputMode="numeric" pattern="[0-9]{6}" maxLength={6} value={phoneOtp} onChange={(event) => setPhoneOtp(event.target.value.replace(/\D/g, "").slice(0, 6))} autoComplete="one-time-code" /></label>
-            <button type="submit" className="button button-primary" disabled={phoneOtpBusy}>{phoneOtpBusy ? "Verifying…" : "Verify and continue"}</button>
-            <button type="button" className="button button-outline button-small" disabled={phoneOtpBusy} onClick={() => void requestPhoneCode()}>Resend OTP</button>
-            <button type="button" className="button button-outline button-small" disabled={phoneOtpBusy} onClick={() => { setPhoneOtpRequested(false); setPhoneOtpMessage(""); }}>Change number</button>
-          </form>}
-          {phoneOtpError && <p className="field-error" role="alert">{phoneOtpError}</p>}
-          <a className="verify-emergency-call" href="tel:108"><Phone size={15} /> Life-threatening emergency? Call 108 directly (no login required)</a>
+            <label>Indian mobile number <span className="auth-optional">+91</span><input required inputMode="numeric" pattern="[6-9][0-9]{9}" maxLength={10} placeholder="10-digit mobile number" value={phoneAuthDigits} onChange={(event) => setPhoneAuthDigits(event.target.value.replace(/\D/g, "").slice(0, 10))} autoComplete="tel-national" /></label>
+            <button type="submit" className="button button-primary" disabled={phoneAuthBusy}>{phoneAuthBusy ? "Signing in…" : "Continue to Book SOS"}</button>
+          </form>
+          {phoneAuthError && <p className="field-error" role="alert">{phoneAuthError}</p>}
+          <a className="verify-emergency-call" href="tel:108"><Phone size={15} /> Call 108 · Demo</a>
         </section>
       </div>}
       {cancelConfirmOpen && <div className="medroute-modal-backdrop" role="presentation">

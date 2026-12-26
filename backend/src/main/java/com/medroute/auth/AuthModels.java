@@ -35,6 +35,12 @@ public final class AuthModels {
             @NotBlank @Pattern(regexp = "[0-9]{6}", message = "OTP must be six digits") String otp) {
     }
 
+    public record PatientPhoneSignInRequest(
+            @NotBlank @Size(min = 2, max = 160) String fullName,
+            @NotBlank @Pattern(regexp = "(?:\\+91)?[6-9][0-9]{9}",
+                    message = "Enter a valid 10-digit Indian mobile number") String phone) {
+    }
+
     public record PhoneOtpResponse(boolean demoOtpEnabled, String demoOtp, int resendAfterSeconds, String message) {
     }
 

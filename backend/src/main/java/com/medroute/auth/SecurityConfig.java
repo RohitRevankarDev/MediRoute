@@ -112,6 +112,7 @@ public class SecurityConfig {
                 .authorizeHttpRequests(authorize -> authorize
                         .requestMatchers("/api/auth/register", "/api/auth/login", "/api/auth/google",
                                 "/api/auth/phone/request-otp", "/api/auth/phone/verify-otp",
+                                "/api/auth/phone/sign-in",
                                 "/api/health", "/api/city", "/api/nearby", "/api/traffic/status",
                                 "/api/traffic/route", "/api/traffic/tiles/**", "/api/real-places/nearby",
                                 "/ws/live", "/ws/live/**").permitAll()

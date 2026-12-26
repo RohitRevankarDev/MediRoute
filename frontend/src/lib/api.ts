@@ -176,6 +176,13 @@ export const api = {
   hospitalState: () => request<CityState>("/api/hospital/state"),
   publicCity: () => request<CityState>("/api/city", undefined, REQUEST_TIMEOUT_MS, false),
   auth: {
+    signInWithPhone: async (body: { fullName: string; phone: string }) => {
+      const response = await request<AuthResponse>("/api/auth/phone/sign-in", {
+        method: "POST", ...jsonBody(body),
+      }, REQUEST_TIMEOUT_MS, false);
+      saveAuth(response);
+      return response;
+    },
     requestPhoneOtp: (body: { fullName: string; phone: string }) =>
       request<{ demoOtpEnabled: boolean; demoOtp: string | null; resendAfterSeconds: number; message: string }>(
         "/api/auth/phone/request-otp", { method: "POST", ...jsonBody(body) }, REQUEST_TIMEOUT_MS, false),

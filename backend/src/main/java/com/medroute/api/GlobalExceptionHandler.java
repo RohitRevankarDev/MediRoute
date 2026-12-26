@@ -84,7 +84,7 @@ public class GlobalExceptionHandler {
     public ResponseEntity<Map<String, Object>> handleUnexpected(
             Exception exception, HttpServletRequest request) {
         LOGGER.log(System.Logger.Level.ERROR,
-                "Unhandled API error for {0}: {1}", request.getRequestURI(), exception.getMessage());
+                "Unhandled API error for " + request.getRequestURI(), exception);
         return error(HttpStatus.INTERNAL_SERVER_ERROR, "INTERNAL_SERVER_ERROR",
                 "An unexpected server error occurred.", request);
     }

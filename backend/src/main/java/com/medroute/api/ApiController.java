@@ -321,17 +321,23 @@ public class ApiController {
         HospitalAssignment assignment = body == null ? null : new HospitalAssignment(
                 body.ambulanceId(), body.vehicleNumber(), body.ambulanceType(),
                 body.driverName(), body.driverPhone(), body.nurseName());
-        DispatchOutcome outcome = dispatchService.acceptHospitalRequest(
-                requestId, assignment, simulationService.getActiveEngineMode(),
-                simulationService.getSimRunId(), simulationService.getSimClockMin());
-        if (!outcome.assigned()) {
-            throw new IllegalStateException(outcome.message() == null
-                    ? "No ambulance is currently available for this request" : outcome.message());
+        try {
+            DispatchOutcome outcome = dispatchService.acceptHospitalRequest(
+                    requestId, assignment, simulationService.getActiveEngineMode(),
+                    simulationService.getSimRunId(), simulationService.getSimClockMin());
+            if (!outcome.assigned()) {
+                throw new IllegalStateException(outcome.message() == null
+                        ? "No ambulance is currently available for this request" : outcome.message());
+            }
+            Map<String, Object> track = simulationService.getTrackPayload(requestId);
+            liveWebSocketHandler.broadcast("dispatch_update", simulationService.getDispatchUpdatePayload(requestId));
+            liveWebSocketHandler.broadcast("state_snapshot", simulationService.getFullStateSnapshot());
+            return track;
+        } catch (RuntimeException exception) {
+            LOGGER.log(System.Logger.Level.ERROR,
+                    "Hospital Desk Accept failed for dispatch " + requestId, exception);
+            throw exception;
         }
-        Map<String, Object> track = simulationService.getTrackPayload(requestId);
-        liveWebSocketHandler.broadcast("dispatch_update", simulationService.getDispatchUpdatePayload(requestId));
-        liveWebSocketHandler.broadcast("state_snapshot", simulationService.getFullStateSnapshot());
-        return track;
     }
 
     @PatchMapping("/requests/{requestId}/simulation-speed")

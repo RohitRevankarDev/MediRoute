@@ -7,6 +7,7 @@ import com.medroute.auth.AuthModels.ProfileUpdateRequest;
 import com.medroute.auth.AuthModels.PhoneOtpRequest;
 import com.medroute.auth.AuthModels.PhoneOtpResponse;
 import com.medroute.auth.AuthModels.PhoneOtpVerifyRequest;
+import com.medroute.auth.AuthModels.PatientPhoneSignInRequest;
 import com.medroute.auth.AuthModels.RegisterRequest;
 import com.medroute.auth.AuthModels.UserProfile;
 import jakarta.validation.Valid;
@@ -53,6 +54,11 @@ public class AuthController {
     @PostMapping("/phone/verify-otp")
     public AuthResponse verifyPhoneOtp(@Valid @RequestBody PhoneOtpVerifyRequest request) {
         return phoneOtpService.verify(request.phone(), request.otp());
+    }
+
+    @PostMapping("/phone/sign-in")
+    public AuthResponse signInPatientByPhone(@Valid @RequestBody PatientPhoneSignInRequest request) {
+        return authService.signInPatientByPhone(request);
     }
 
     @GetMapping("/me")

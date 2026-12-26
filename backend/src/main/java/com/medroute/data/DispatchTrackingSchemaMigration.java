@@ -21,13 +21,21 @@ public final class DispatchTrackingSchemaMigration {
 
     @PostConstruct
     public void addDispatchTrackingColumns() {
-        Boolean phoneVerifiedExists = jdbcTemplate.query(
-                "SELECT COUNT(*) > 0 FROM information_schema.columns WHERE table_schema = DATABASE() " +
-                        "AND table_name = 'users' AND column_name = 'phone_verified'",
-                resultSet -> resultSet.next() && resultSet.getBoolean(1));
-        if (!Boolean.TRUE.equals(phoneVerifiedExists)) {
-            jdbcTemplate.execute("ALTER TABLE users ADD COLUMN phone_verified BOOLEAN NOT NULL DEFAULT FALSE");
-        }
+        Map<String, String> userColumns = new LinkedHashMap<>();
+        userColumns.put("password_hash", "VARCHAR(100) NULL");
+        userColumns.put("phone", "VARCHAR(40) NULL");
+        userColumns.put("phone_verified", "BOOLEAN NOT NULL DEFAULT FALSE");
+        userColumns.put("auth_provider", "VARCHAR(16) NOT NULL DEFAULT 'LOCAL'");
+        userColumns.put("google_sub", "VARCHAR(255) NULL");
+        userColumns.put("hospital_id", "INT NULL");
+        userColumns.put("blood_group", "VARCHAR(20) NULL");
+        userColumns.put("emergency_contact_name", "VARCHAR(160) NULL");
+        userColumns.put("emergency_contact_phone", "VARCHAR(40) NULL");
+        userColumns.put("allergies_note", "VARCHAR(500) NULL");
+        userColumns.put("is_demo", "BOOLEAN NOT NULL DEFAULT FALSE");
+        userColumns.put("created_at", "DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)");
+        userColumns.put("updated_at", "DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)");
+        addMissingColumns("users", userColumns);
         jdbcTemplate.execute("ALTER TABLE dispatch_requests MODIFY COLUMN workflow_status VARCHAR(30) NULL");
         Map<String, String> columns = new LinkedHashMap<>();
         columns.put("workflow_status", "VARCHAR(30) NULL");
@@ -92,23 +100,7 @@ public final class DispatchTrackingSchemaMigration {
         columns.put("patient_blood_group", "VARCHAR(20) NULL");
         columns.put("patient_gate_note", "VARCHAR(200) NULL");
 
-        Set<String> existing = jdbcTemplate.execute((ConnectionCallback<Set<String>>) connection -> {
-            DatabaseMetaData metadata = connection.getMetaData();
-            Set<String> names = new LinkedHashSet<>();
-            try (var result = metadata.getColumns(connection.getCatalog(), null, "dispatch_requests", null)) {
-                while (result.next()) {
-                    names.add(result.getString("COLUMN_NAME").toLowerCase());
-                }
-            }
-            return names;
-        });
-
-        for (Map.Entry<String, String> column : columns.entrySet()) {
-            if (!existing.contains(column.getKey())) {
-                jdbcTemplate.execute("ALTER TABLE dispatch_requests ADD COLUMN "
-                        + column.getKey() + " " + column.getValue());
-            }
-        }
+        addMissingColumns("dispatch_requests", columns);
 
         Map<String, String> fleetColumns = new LinkedHashMap<>();
         fleetColumns.put("station_facility_id", "INT NULL");
@@ -116,24 +108,7 @@ public final class DispatchTrackingSchemaMigration {
         fleetColumns.put("driver_phone", "VARCHAR(40) NULL");
         fleetColumns.put("nurse_name", "VARCHAR(120) NULL");
         fleetColumns.put("is_demo_unit", "BOOLEAN NOT NULL DEFAULT FALSE");
-        Set<String> existingFleetColumns = jdbcTemplate.execute(
-                (ConnectionCallback<Set<String>>) connection -> {
-                    DatabaseMetaData metadata = connection.getMetaData();
-                    Set<String> names = new LinkedHashSet<>();
-                    try (var result = metadata.getColumns(
-                            connection.getCatalog(), null, "fleet_units", null)) {
-                        while (result.next()) {
-                            names.add(result.getString("COLUMN_NAME").toLowerCase());
-                        }
-                    }
-                    return names;
-                });
-        for (Map.Entry<String, String> column : fleetColumns.entrySet()) {
-            if (!existingFleetColumns.contains(column.getKey())) {
-                jdbcTemplate.execute("ALTER TABLE fleet_units ADD COLUMN "
-                        + column.getKey() + " " + column.getValue());
-            }
-        }
+        addMissingColumns("fleet_units", fleetColumns);
 
         Boolean indexExists = jdbcTemplate.query(
                 "SELECT COUNT(*) > 0 FROM information_schema.statistics " +
@@ -177,6 +152,23 @@ public final class DispatchTrackingSchemaMigration {
         if (!Boolean.TRUE.equals(patientForeignKeyExists)) {
             jdbcTemplate.execute("ALTER TABLE dispatch_requests ADD CONSTRAINT fk_dispatch_patient_user " +
                     "FOREIGN KEY (patient_user_id) REFERENCES users (id) ON DELETE SET NULL");
+        }
+    }
+
+    private void addMissingColumns(String table, Map<String, String> columns) {
+        Set<String> existing = jdbcTemplate.execute((ConnectionCallback<Set<String>>) connection -> {
+            DatabaseMetaData metadata = connection.getMetaData();
+            Set<String> names = new LinkedHashSet<>();
+            try (var result = metadata.getColumns(connection.getCatalog(), null, table, null)) {
+                while (result.next()) names.add(result.getString("COLUMN_NAME").toLowerCase());
+            }
+            return names;
+        });
+        for (Map.Entry<String, String> column : columns.entrySet()) {
+            if (!existing.contains(column.getKey())) {
+                jdbcTemplate.execute("ALTER TABLE " + table + " ADD COLUMN "
+                        + column.getKey() + " " + column.getValue());
+            }
         }
     }
 
