@@ -10,7 +10,7 @@ import {
   type MapLayerMouseEvent,
   type MapMouseEvent,
 } from "maplibre-gl";
-import { LocateFixed, Moon, Plus, Rotate3D, Sun, Waves, X } from "lucide-react";
+import { Compass, Layers, LocateFixed, Moon, Plus, Rotate3D, Sun, Waves, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, getTrafficTileUrlTemplate } from "@/lib/api";
 import { calmGuidanceForEta } from "@/lib/calmGuidance";
@@ -269,10 +269,13 @@ function trackingMarkerElement(dispatch: TrackPayload): HTMLElement {
   const eta = dispatch.remainingEtaSeconds === null
     ? "ETA updating"
     : `${Math.ceil(dispatch.remainingEtaSeconds / 60)} min`;
-  const distance = dispatch.remainingDistanceKm === null
-    ? ""
-    : ` · ${dispatch.remainingDistanceKm.toFixed(1)} km`;
-  marker.innerHTML = `<span class="tracking-map-vehicle" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><path d="M3 7.5h11.5v10H3zM14.5 11h3.8l2.7 3v3.5h-6.5z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><circle cx="7" cy="18" r="2" fill="currentColor"/><circle cx="18" cy="18" r="2" fill="currentColor"/><path d="M7.5 10.5h3.5M9.25 8.75v3.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg></span><span class="tracking-map-pill">${eta}${distance}</span>`;
+  const distance = dispatch.remainingDistanceKm === null ? "— km" : `${dispatch.remainingDistanceKm.toFixed(1)} km`;
+  const speed = dispatch.remainingDistanceKm !== null && (dispatch.remainingEtaSeconds ?? 0) > 0
+    ? `${Math.round(dispatch.remainingDistanceKm / (dispatch.remainingEtaSeconds! / 3600))} km/h`
+    : "— km/h";
+  const traffic = dispatch.trafficLevel === "HEAVY" || dispatch.trafficLevel === "SEVERE"
+    ? "Heavy traffic" : dispatch.trafficLevel === "MODERATE" ? "Moderate traffic" : "Clear traffic";
+  marker.innerHTML = `<span class="tracking-map-vehicle" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><path d="M3 7.5h11.5v10H3zM14.5 11h3.8l2.7 3v3.5h-6.5z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><circle cx="7" cy="18" r="2" fill="currentColor"/><circle cx="18" cy="18" r="2" fill="currentColor"/><path d="M7.5 10.5h3.5M9.25 8.75v3.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg></span><span class="tracking-map-pill"><b>${traffic}</b><span>${eta} · ${distance} · ${speed}</span></span>`;
   return marker;
 }
 
@@ -493,6 +496,8 @@ export default function CityMap({
   const [trafficTilesVisible, setTrafficTilesVisible] = useState(false);
   const [trafficTilesEnabled, setTrafficTilesEnabled] = useState(false);
   const [trafficStatusError, setTrafficStatusError] = useState("");
+  const [layersOpen, setLayersOpen] = useState(false);
+  const [mapBearing, setMapBearing] = useState(0);
   const trafficTilesVisibleRef = useRef(trafficTilesVisible);
   trafficTilesVisibleRef.current = trafficTilesVisible;
 
@@ -560,6 +565,7 @@ export default function CityMap({
       return;
     }
     mapRef.current = map;
+    map.on("rotate", () => setMapBearing(map.getBearing()));
 
     const handleRoadClick = (event: MapLayerMouseEvent) => {
       event.preventDefault();
@@ -1313,7 +1319,11 @@ export default function CityMap({
           }
         }
         const point = pointAtProgress(trackingRoute, progress);
-        if (point) trackingMarkerRef.current.setLngLat([point.lng, point.lat]);
+        if (point) {
+          trackingMarkerRef.current.setLngLat([point.lng, point.lat]);
+          const vehicle = trackingMarkerRef.current.getElement().querySelector<HTMLElement>(".tracking-map-vehicle");
+          if (vehicle) vehicle.style.transform = `rotate(${point.bearingDeg - 90}deg)`;
+        }
       }
 
       frameCount += 1;
@@ -1477,6 +1487,7 @@ export default function CityMap({
   };
 
   const switchStyle = () => setStyleMode((value) => value === "day" ? "night" : "day");
+  const resetBearing = () => mapRef.current?.easeTo({ bearing: 0, duration: 350 });
   const toggleBuildings = () => {
     const next = !buildingsVisible;
     setBuildingsVisible(next);
@@ -1550,42 +1561,22 @@ export default function CityMap({
       )}
 
       <div className="map-control-stack">
-        <button type="button" className="map-control-button" title="Recenter map" onClick={recenter}><LocateFixed size={17} /></button>
-        {mode === "patient" && trackingDispatch?.routeCoords && trackingDispatch.routeCoords.length > 1 && (
-          <button type="button" className="map-control-button map-route-recenter" title="Recenter Route" onClick={recenterRoute}>
-            <LocateFixed size={15} /><span>Route</span>
-          </button>
-        )}
-        <button type="button" className="map-control-button" title={tilted ? "Flatten map" : "Tilt map to 3D"} onClick={() => setTilted((value) => !value)}><Rotate3D size={17} /><span>{tilted ? "0°" : "48°"}</span></button>
-        <button type="button" className="map-control-button map-zoom-button" title="Zoom in" onClick={() => mapRef.current?.zoomIn({ duration: 250 })}>+</button>
-        <button type="button" className="map-control-button map-zoom-button" title="Zoom out" onClick={() => mapRef.current?.zoomOut({ duration: 250 })}>−</button>
-        <button type="button" className={`map-control-button ${buildingsVisible ? "is-active" : ""}`} title={buildingsVisible ? "Hide 3D buildings" : "Show 3D buildings"} onClick={toggleBuildings}><Plus size={16} /><span>3D</span></button>
+        <button type="button" className="map-control-button map-layer-trigger" aria-expanded={layersOpen} title="Layers and map controls" onClick={() => setLayersOpen((open) => !open)}><Layers size={18} /></button>
+        {layersOpen && <div className="map-layer-popover">
+          {mode === "patient" && <button type="button" aria-pressed={trafficTilesVisible} disabled={!trafficTilesEnabled} onClick={() => setTrafficTilesVisible((visible) => !visible)}><Waves size={15} /> Traffic overlay <span>{trafficTilesVisible ? "On" : "Off"}</span></button>}
+          <button type="button" aria-pressed={tilted} onClick={() => setTilted((value) => !value)}><Rotate3D size={15} /> 3D tilt <span>{tilted ? "On" : "Off"}</span></button>
+          <button type="button" aria-pressed={buildingsVisible} onClick={toggleBuildings}><Plus size={15} /> 3D buildings <span>{buildingsVisible ? "On" : "Off"}</span></button>
         {mode === "patient" && (
-          <button
-            type="button"
-            className={`map-control-button map-grid-toggle ${showDispatchGrid ? "is-active" : ""}`}
-            aria-pressed={showDispatchGrid}
-            title={showDispatchGrid ? "Hide dispatch grid" : "Show dispatch grid"}
-            onClick={() => setShowDispatchGrid((visible) => !visible)}
-          >
-            <span>Grid</span>
-          </button>
-        )}
-        {mode === "patient" && (
-          <button
-            type="button"
-            className={`map-control-button ${trafficTilesVisible ? "is-active" : ""}`}
-            aria-pressed={trafficTilesVisible}
-            disabled={!trafficTilesEnabled}
-            title={trafficTilesEnabled
-              ? "Toggle live traffic tiles"
-              : trafficStatusError || "Live traffic tiles require a configured TomTom key."}
-            onClick={() => setTrafficTilesVisible((visible) => !visible)}
-          >
-            <Waves size={16} /><span>Traffic</span>
-          </button>
-        )}
-        <button type="button" className="map-control-button" title={`Switch to ${styleMode === "day" ? "night" : "day"} map`} onClick={switchStyle}>{styleMode === "day" ? <Moon size={16} /> : <Sun size={16} />}</button>
+            <button type="button" aria-pressed={showDispatchGrid} onClick={() => setShowDispatchGrid((visible) => !visible)}><span className="grid-mini-icon">▦</span> Grid <span>{showDispatchGrid ? "On" : "Off"}</span></button>
+          )}
+          <button type="button" onClick={switchStyle}>{styleMode === "day" ? <Moon size={15} /> : <Sun size={15} />} Map theme <span>{styleMode === "day" ? "Light" : "Dark"}</span></button>
+        </div>}
+        {Math.abs(mapBearing) > 0.5 && <button type="button" className="map-control-button compass-reset" onClick={resetBearing} title="Reset compass"><Compass size={16} /> N</button>}
+      </div>
+      <div className="map-bottom-controls">
+        <button type="button" className="map-control-button" title="Locate me" onClick={recenter}><LocateFixed size={17} /></button>
+        {mode === "patient" && trackingDispatch?.routeCoords && trackingDispatch.routeCoords.length > 1 && <button type="button" className="map-control-button" title="Fit route" onClick={recenterRoute}><span className="fit-route-icon">↗</span></button>}
+        <div className="map-zoom-joined"><button type="button" className="map-control-button map-zoom-button" title="Zoom in" onClick={() => mapRef.current?.zoomIn({ duration: 250 })}>+</button><button type="button" className="map-control-button map-zoom-button" title="Zoom out" onClick={() => mapRef.current?.zoomOut({ duration: 250 })}>−</button></div>
       </div>
 
       {(mode === "control" || showDispatchGrid) && (

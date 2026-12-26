@@ -23,7 +23,7 @@ app:
   arrival-geofence-meters: ${MEDROUTE_ARRIVAL_GEOFENCE_METERS:20}
   demo-fare-base-inr: ${MEDROUTE_DEMO_FARE_BASE_INR:100}
   demo-fare-per-km-inr: ${MEDROUTE_DEMO_FARE_PER_KM_INR:15}
-  demo-sim-speed-multiplier: ${DEMO_SIM_SPEED_MULTIPLIER:12}
+  demo-sim-speed-multiplier: ${DEMO_SIM_SPEED_MULTIPLIER:1}
   extended-eta-threshold-seconds: ${MEDROUTE_EXTENDED_ETA_THRESHOLD_SECONDS:900}
   extended-eta-threshold-km: ${MEDROUTE_EXTENDED_ETA_THRESHOLD_KM:8.0}
   ambulance-speed-factor: ${MEDROUTE_AMBULANCE_SPEED_FACTOR:1.0}

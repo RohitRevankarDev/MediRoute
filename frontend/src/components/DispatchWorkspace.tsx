@@ -860,15 +860,14 @@ export default function DispatchWorkspace({ initialMode = "patient" }: { initial
           <span className="brand-mark"><Ambulance size={20} /></span>
           <span><strong>{APP_NAME}</strong><small>{TAGLINE}</small></span>
         </a>
-        <nav className="mode-switch" aria-label="Workspace">
-          <span className="mode-active">{mode === "patient" ? <><Sun size={15} /> Patient Mode</> : <><Moon size={15} /> Control Room</>}</span>
-          {mode === "patient" && authUser?.role === "CONTROL_ROOM" &&
-            <a href="/control-room">Control Room</a>}
-          {mode === "control" && <a href="/emergency">Patient Mode</a>}
-        </nav>
-        <a className="hospital-desk-link" href="/hospital" title="Hospital ER desk for receiving SOS alerts">
-          <Building2 size={15} /> Hospital Desk
-        </a>
+        <details className="mode-switch mode-switch-menu">
+          <summary><span>{mode === "patient" ? "Patient" : "Control Room"}</span><ChevronDown size={13} /></summary>
+          <div className="mode-switch-popover">
+            <a href="/emergency"><Sun size={15} /> Patient</a>
+            <a href="/hospital"><Building2 size={15} /> Hospital Desk</a>
+            <a href="/control-room"><Moon size={15} /> Control Room</a>
+          </div>
+        </details>
         {authUser ? (
           <div className="profile-menu">
             <button type="button" className="profile-menu-trigger" onClick={() => setProfileMenuOpen((open) => !open)}
@@ -893,9 +892,12 @@ export default function DispatchWorkspace({ initialMode = "patient" }: { initial
           {connection === "online" ? <Wifi size={14} /> : connection === "offline" ? <WifiOff size={14} /> : <Activity size={14} />}
           <span className="connection-dot" />{connectionLabel}
         </div>
-        <button type="button" className="mobile-panel-toggle" onClick={() => setMobilePanelOpen((open) => !open)} aria-label={mobilePanelOpen ? "Hide panel" : "Show panel"}>
-          <Menu size={18} />
-        </button>
+        <details className="workspace-menu"><summary aria-label="Open menu"><Menu size={19} /></summary><div className="workspace-menu-popover">
+          <span className={`menu-connection connection-${connection}`}><i /> {connectionLabel}</span>
+          <a href="/hospital"><Building2 size={15} /> Hospital Desk</a>
+          {authUser?.role === "PATIENT" && <a href="/profile"><UserRound size={15} /> Profile</a>}
+          <button type="button" onClick={() => setMobilePanelOpen((open) => !open)}><Menu size={15} /> {mobilePanelOpen ? "Close panel" : "Open panel"}</button>
+        </div></details>
       </header>
 
       {mode === "control" && (

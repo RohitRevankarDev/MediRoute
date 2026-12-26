@@ -14,7 +14,7 @@ public class AppProperties {
     private int arrivalGeofenceMeters = 20;
     private int demoFareBaseInr = 100;
     private int demoFarePerKmInr = 15;
-    private int demoSimSpeedMultiplier = 12;
+    private int demoSimSpeedMultiplier = 1;
     private int extendedEtaThresholdSeconds = 900;
     private double extendedEtaThresholdKm = 8.0;
 
@@ -110,8 +110,8 @@ public class AppProperties {
     }
 
     public void setDemoSimSpeedMultiplier(int demoSimSpeedMultiplier) {
-        if (!java.util.Set.of(1, 6, 12, 25).contains(demoSimSpeedMultiplier)) {
-            throw new IllegalArgumentException("Demo simulation speed must be 1, 6, 12, or 25");
+        if (!java.util.Set.of(1, 2, 5, 6, 12, 25).contains(demoSimSpeedMultiplier)) {
+            throw new IllegalArgumentException("Demo simulation speed must be 1, 2, 5, 6, 12, or 25");
         }
         this.demoSimSpeedMultiplier = demoSimSpeedMultiplier;
     }

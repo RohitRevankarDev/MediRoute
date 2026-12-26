@@ -6779,3 +6779,73 @@ textarea:focus-visible {
     flex: 1 1 100%;
   }
 }
+
+/* Compact map-first workspace controls for phones. */
+.mode-switch-menu { position: relative; flex: 0 0 auto; padding: 0; background: transparent; border: 0; }
+.mode-switch-menu > summary { display: flex; min-height: 36px; align-items: center; gap: 6px; padding: 0 11px; color: #17684f; background: #edf8f2; border: 1px solid #cfe9da; border-radius: 999px; font-size: 11px; font-weight: 730; list-style: none; cursor: pointer; }
+.mode-switch-menu > summary::-webkit-details-marker, .workspace-menu > summary::-webkit-details-marker { display: none; }
+.mode-switch-popover, .workspace-menu-popover { position: absolute; z-index: 40; top: calc(100% + 7px); right: 0; display: grid; min-width: 168px; padding: 5px; background: #fff; border: 1px solid #dce7e0; border-radius: 12px; box-shadow: 0 12px 32px #10261b24; }
+.mode-switch-popover a, .workspace-menu-popover a, .workspace-menu-popover button { display: flex; min-height: 38px; align-items: center; gap: 8px; padding: 0 9px; color: #33473d; background: transparent; border: 0; border-radius: 8px; text-decoration: none; font-size: 11px; font-weight: 650; }
+.mode-switch-popover a:hover, .workspace-menu-popover a:hover, .workspace-menu-popover button:hover { background: #f1f8f4; }
+.workspace-menu { position: relative; flex: 0 0 auto; }
+.workspace-menu > summary { display: grid; width: 38px; height: 38px; place-items: center; color: #30453c; background: #fff; border: 1px solid #dfe8e2; border-radius: 50%; list-style: none; cursor: pointer; }
+.menu-connection { display: flex; min-height: 32px; align-items: center; gap: 7px; padding: 0 9px; color: #47574e; font-size: 10px; font-weight: 700; }
+.menu-connection i { width: 7px; height: 7px; background: #10a66d; border-radius: 50%; }
+.map-control-button { width: 40px; min-height: 40px; color: #263a31; background: #fffffff0; border: 1px solid #ffffffc9; border-radius: 50%; box-shadow: 0 3px 12px #10261b20; backdrop-filter: blur(12px); }
+.map-control-stack { top: 12px; right: 12px; }
+.map-bottom-controls { position: absolute; z-index: 8; right: 12px; bottom: 16px; display: flex; align-items: center; gap: 7px; }
+.map-zoom-joined { display: flex; overflow: hidden; border: 1px solid #ffffffc9; border-radius: 999px; box-shadow: 0 3px 12px #10261b20; }
+.map-zoom-joined .map-control-button { border: 0; border-radius: 0; box-shadow: none; }
+.map-zoom-joined .map-control-button + .map-control-button { border-left: 1px solid #e2e9e4; }
+.map-layer-popover { position: absolute; top: 47px; right: 0; display: grid; width: 216px; padding: 6px; background: #ffffffed; border: 1px solid #dce7e0; border-radius: 13px; box-shadow: 0 12px 32px #10261b24; backdrop-filter: blur(14px); }
+.map-layer-popover button { display: flex; min-height: 38px; align-items: center; gap: 8px; padding: 0 8px; color: #33473d; background: transparent; border: 0; border-radius: 8px; text-align: left; font-size: 11px; font-weight: 650; }
+.map-layer-popover button:hover { background: #f1f8f4; }
+.map-layer-popover button > span:last-child { margin-left: auto; color: #738278; font-size: 10px; font-weight: 550; }
+.compass-reset { width: auto; min-width: 40px; padding: 0 9px; border-radius: 999px; font-size: 10px; font-weight: 800; }
+.tracking-map-pill { transform: translate(68px, -24px); }
+.tracking-map-pill b { display: block; margin-bottom: 2px; }
+.tracking-map-pill > span { white-space: nowrap; }
+
+@media (max-width: 520px) {
+  :root { --demo-banner-height: 25px; }
+  .topbar { flex: 0 0 52px; height: 52px; min-height: 52px; gap: 7px; padding: 0 9px; }
+  .brand-lockup { min-width: 0; gap: 7px; }
+  .brand-lockup strong { font-size: 14px; }
+  .brand-mark { width: 31px; height: 31px; }
+  .brand-lockup small { display: none; }
+  .mode-switch-menu { margin-left: auto; }
+  .mode-switch-menu > summary { min-height: 34px; padding: 0 9px; }
+  .connection-indicator { display: none; }
+  .workspace-menu > summary { width: 36px; height: 36px; }
+  .workspace-body-tracking .side-panel, .workspace-body-tracking .side-panel-open { position: absolute; z-index: 13; top: auto; right: 8px; bottom: 8px; left: 8px; width: auto; height: auto; max-height: 152px; overflow: hidden; border: 1px solid #d8e5dd; border-radius: 18px; box-shadow: 0 8px 30px #0f27192b; transform: none; transition: max-height 220ms ease; }
+  .workspace-body-tracking .side-panel-open { max-height: calc(100% - 16px); overflow-y: auto; }
+  .workspace-body-tracking .side-panel:has(.is-sheet-expanded) { max-height: calc(100% - 16px); overflow-y: auto; }
+  .workspace-body-tracking .patient-panel { padding: 12px 14px 18px; }
+  .patient-panel-tracking .panel-heading { position: relative; align-items: center; margin: 0 0 8px; padding-top: 7px; }
+  .patient-panel-tracking .panel-heading::before { position: absolute; top: 5px; left: 50%; width: 34px; height: 4px; content: ""; background: #cbd8d0; border-radius: 999px; transform: translateX(-50%); }
+  .patient-panel-tracking .panel-heading .eyebrow, .patient-panel-tracking .panel-heading p { display: none; }
+  .patient-panel-tracking .panel-heading h1 { margin: 0; font-size: 13px; }
+  .tracking-sheet-actions { display: flex; align-items: center; gap: 6px; }
+  .tracking-sheet-actions button { display: inline-flex; min-height: 32px; align-items: center; justify-content: center; gap: 5px; padding: 0 10px; color: #17684d; background: #f0faf4; border: 1px solid #cfe9db; border-radius: 999px; font-size: 10px; font-weight: 730; }
+  .tracking-sheet-call { color: #fff !important; background: #0b8060 !important; border-color: #0b8060 !important; }
+  .patient-panel-tracking .patient-tracking-card { gap: 8px; margin-top: 0; padding: 9px; }
+  .patient-panel-tracking .tracking-status-banner { min-height: 28px; padding: 4px 8px; }
+  .patient-panel-tracking .tracking-eta-hero { padding: 0; }
+  .patient-panel-tracking .tracking-eta-hero > .eyebrow { display: none; }
+  .patient-panel-tracking .tracking-eta-hero h2 { margin: 0; font-size: 16px; }
+  .patient-panel-tracking .tracking-eta-hero .tracking-countdown { font-size: 12px; }
+  .patient-panel-tracking .tracking-stepper, .patient-panel-tracking .tracking-crew-card, .patient-panel-tracking .tracking-guidance { display: none; }
+  .patient-panel-tracking.is-sheet-expanded .tracking-stepper, .patient-panel-tracking.is-sheet-expanded .tracking-crew-card, .patient-panel-tracking.is-sheet-expanded .tracking-guidance { display: grid; }
+  .patient-panel-tracking.is-sheet-expanded .tracking-eta-hero .tracking-meta-row, .patient-panel-tracking.is-sheet-expanded .tracking-traffic-meta { display: flex; }
+  .workspace-body-tracking .maplibregl-ctrl-bottom-right { right: 7px; bottom: 164px; }
+  .workspace-body-tracking:has(.side-panel-open) .map-bottom-controls,
+  .workspace-body-tracking:has(.is-sheet-expanded) .map-bottom-controls { bottom: calc(100% - 48px); }
+  .workspace-body-tracking:has(.is-sheet-expanded) .maplibregl-ctrl-bottom-right { bottom: calc(100% - 48px); }
+  .workspace-body-tracking .map-bottom-controls { bottom: 170px; }
+  .map-traffic-legend { bottom: 171px; left: 8px; gap: 5px 8px; padding: 7px 9px; font-size: 9px; }
+  .map-control-stack { top: 9px; right: 9px; }
+  .map-bottom-controls { right: 9px; bottom: 12px; }
+  .demo-sandbox-banner { min-height: 25px; max-height: 25px; overflow: hidden; justify-content: center; padding: 2px 8px; font-size: 8px; white-space: nowrap; }
+  .demo-sandbox-banner > * { margin: 0; }
+  .hospital-desk-link { display: none; }
+}

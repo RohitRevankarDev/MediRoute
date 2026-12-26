@@ -350,7 +350,7 @@ export const api = {
       method: "PATCH",
       ...jsonBody({ status: "COMPLETED" }),
     }),
-  updateSimulationSpeed: (requestId: number, multiplier: 1 | 6 | 12 | 25) =>
+  updateSimulationSpeed: (requestId: number, multiplier: 1 | 2 | 5) =>
     request<TrackPayload>(`/api/requests/${requestId}/simulation-speed`, {
       method: "PATCH",
       ...jsonBody({ multiplier }),

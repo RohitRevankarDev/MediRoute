@@ -123,7 +123,7 @@ function HospitalDeskContent() {
   const [dispatches, setDispatches] = useState<TrackPayload[]>([]);
   const [selectedHospital, setSelectedHospital] = useState(ALL_HOSPITALS);
   const [selectedAmbulance, setSelectedAmbulance] = useState<Record<number, number>>({});
-  const [simulationSpeed, setSimulationSpeed] = useState<Record<number, 1 | 6 | 12 | 25>>({});
+  const [simulationSpeed, setSimulationSpeed] = useState<Record<number, 1 | 2 | 5>>({});
   const [soundEnabled, setSoundEnabled] = useState(false);
   const [busyRequestId, setBusyRequestId] = useState<number | null>(null);
   const [resettingFleet, setResettingFleet] = useState(false);
@@ -267,7 +267,7 @@ function HospitalDeskContent() {
     }
   };
 
-  const updateSimulationSpeed = async (dispatch: TrackPayload, multiplier: 1 | 6 | 12 | 25) => {
+  const updateSimulationSpeed = async (dispatch: TrackPayload, multiplier: 1 | 2 | 5) => {
     if (busyRequestId !== null) return;
     setBusyRequestId(dispatch.requestId);
     setMessage("");
@@ -314,7 +314,7 @@ function HospitalDeskContent() {
     const unit = snapshot?.fleetUnits.find((candidate) => candidate.id === dispatch.ambulanceId);
     const isCompleted = status === "COMPLETED";
     const paymentIsComplete = dispatch.paymentStatus !== null && dispatch.paymentStatus !== "PENDING";
-    const selectedSpeed = simulationSpeed[dispatch.requestId] ?? dispatch.simSpeedMultiplier ?? 12;
+    const selectedSpeed = simulationSpeed[dispatch.requestId] ?? dispatch.simSpeedMultiplier ?? 1;
     return (
       <article className={`hospital-sos-card hospital-dispatch-card ${isIncoming ? "is-incoming" : "is-active"}`} key={dispatch.requestId}>
         <div className="hospital-sos-card-heading">
@@ -399,15 +399,14 @@ function HospitalDeskContent() {
                     disabled={busyRequestId !== null}
                     onChange={(event) => {
                       const value = Number(event.target.value);
-                      if (value === 1 || value === 6 || value === 12 || value === 25) {
+                      if (value === 1 || value === 2 || value === 5) {
                         void updateSimulationSpeed(dispatch, value);
                       }
                     }}
                   >
                     <option value={1}>1× · real time</option>
-                    <option value={6}>6× · fast</option>
-                    <option value={12}>12× · demo</option>
-                    <option value={25}>25× · rapid test</option>
+                    <option value={2}>2× · demo</option>
+                    <option value={5}>5× · fast demo</option>
                   </select>
                 </label>
               )}

@@ -1279,20 +1279,52 @@ public class SimulationService {
             List<TrafficRoute.TrafficSegment> segments,
             double fallbackSpeedKmh) {
         if (route.size() < 2) return route.isEmpty() ? new double[]{0, 0} : route.getFirst().clone();
-        if (segments.isEmpty()) return interpolateRoute(route, progress);
-        double safeFallbackSpeed = fallbackSpeedKmh > 0 ? fallbackSpeedKmh : 30.0;
+        double safeFallbackSpeed = segments.isEmpty() || fallbackSpeedKmh <= 0
+                ? 34.0 : Math.min(40.0, Math.max(8.0, fallbackSpeedKmh));
         double[] edgeWeights = new double[route.size() - 1];
+        double[] edgeDistances = new double[edgeWeights.length];
+        double routeDistanceKm = 0.0;
+        for (int edge = 0; edge < edgeWeights.length; edge++) {
+            edgeDistances[edge] = segmentDistanceKm(route.get(edge), route.get(edge + 1));
+            routeDistanceKm += edgeDistances[edge];
+        }
         double totalWeight = 0.0;
+        double traveledKm = 0.0;
         for (int edge = 0; edge < edgeWeights.length; edge++) {
             double speed = safeFallbackSpeed;
             for (TrafficRoute.TrafficSegment segment : segments) {
-                if (edge >= segment.startIdx() && edge < segment.endIdx() && segment.speedKmh() > 0) {
-                    speed = segment.speedKmh();
+                if (edge >= segment.startIdx() && edge < segment.endIdx()) {
+                    speed = segment.speedKmh() > 0
+                            ? Math.min(55.0, Math.max(8.0, segment.speedKmh()))
+                            : switch (segment.category() == null ? "" : segment.category().toUpperCase()) {
+                                case "SEVERE", "HEAVY" -> 10.0;
+                                case "MODERATE" -> 19.0;
+                                default -> 35.0;
+                            };
                     break;
                 }
             }
-            edgeWeights[edge] = segmentDistanceKm(route.get(edge), route.get(edge + 1)) / speed;
+            double edgeKm = edgeDistances[edge];
+            double turnFactor = 1.0;
+            if (edge > 0 && edge + 1 < route.size() - 1) {
+                double turnDegrees = Math.abs(bearingDelta(
+                        route.get(edge - 1), route.get(edge), route.get(edge + 1)));
+                if (turnDegrees > 35.0) {
+                    speed = Math.min(speed, 12.0);
+                    turnFactor = 1.0 + Math.min(0.55, turnDegrees / 180.0);
+                }
+            }
+            // Extra travel time models a gentle pull-away and slowing for junctions.
+            boolean pullingAway = traveledKm < 0.10;
+            boolean approachingArrival = routeDistanceKm - traveledKm <= 0.06;
+            if (pullingAway) speed = Math.min(speed, 22.0);
+            if (approachingArrival) speed = Math.min(speed, 10.0);
+            double departureFactor = pullingAway ? 1.35 : 1.0;
+            double arrivalFactor = approachingArrival ? 1.75 : 1.0;
+            double junctionPauseHours = turnFactor > 1.0 ? 4.0 / 3600.0 : 0.0;
+            edgeWeights[edge] = edgeKm / speed * turnFactor * departureFactor * arrivalFactor + junctionPauseHours;
             totalWeight += edgeWeights[edge];
+            traveledKm += edgeKm;
         }
         if (totalWeight <= 0) return interpolateRoute(route, progress);
         double targetWeight = totalWeight * Math.max(0.0, Math.min(1.0, progress));
@@ -1310,6 +1342,13 @@ public class SimulationService {
             targetWeight -= edgeWeights[edge];
         }
         return route.getLast().clone();
+    }
+
+    private static double bearingDelta(double[] before, double[] pivot, double[] after) {
+        double first = Math.toDegrees(Math.atan2(pivot[0] - before[0], pivot[1] - before[1]));
+        double second = Math.toDegrees(Math.atan2(after[0] - pivot[0], after[1] - pivot[1]));
+        double delta = (second - first + 540.0) % 360.0 - 180.0;
+        return Math.abs(delta);
     }
 
     private static double[] interpolateRoute(List<double[]> route, double progress) {

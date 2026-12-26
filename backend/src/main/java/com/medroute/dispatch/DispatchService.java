@@ -966,8 +966,8 @@ public class DispatchService {
     }
 
     public void updateHospitalSimulationSpeed(long requestId, int multiplier) {
-        if (!Set.of(1, 6, 12, 25).contains(multiplier)) {
-            throw new IllegalArgumentException("Playback speed must be 1, 6, 12, or 25");
+        if (!Set.of(1, 2, 5).contains(multiplier)) {
+            throw new IllegalArgumentException("Playback speed must be 1, 2, or 5");
         }
         int updated = jdbcTemplate.update(
                 "UPDATE dispatch_requests SET sim_speed_multiplier = ? " +

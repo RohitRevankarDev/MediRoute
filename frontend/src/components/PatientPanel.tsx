@@ -1,6 +1,6 @@
 "use client";
 
-import { AlertTriangle, ArrowUpRight, Check, Clock3, Copy, LocateFixed, MapPin, Navigation, Phone, Pill, Search, ShieldCheck, Siren, Truck } from "lucide-react";
+import { AlertTriangle, ArrowUpRight, Check, ChevronDown, Clock3, Copy, LocateFixed, MapPin, Navigation, Phone, Pill, Search, ShieldCheck, Siren, Truck } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { searchAddress } from "@/lib/api";
 import { APP_NAME } from "@/lib/brand";
@@ -142,6 +142,8 @@ export default function PatientPanel({
   const [patientContactPhone, setPatientContactPhone] = useState("");
   const [patientGateNote, setPatientGateNote] = useState("");
   const [savingPatientDetails, setSavingPatientDetails] = useState(false);
+  const [trackingSheetExpanded, setTrackingSheetExpanded] = useState(false);
+  const sheetTouchStart = useRef<number | null>(null);
   const [patientDetailsMessage, setPatientDetailsMessage] = useState("");
   const [patientDetailsError, setPatientDetailsError] = useState("");
   const [holdProgress, setHoldProgress] = useState(0);
@@ -519,7 +521,7 @@ export default function PatientPanel({
   };
 
   return (
-    <aside className={`patient-panel panel-scroll ${isTrackingFocus ? "patient-panel-tracking" : ""}`}>
+    <aside className={`patient-panel panel-scroll ${isTrackingFocus ? "patient-panel-tracking" : ""} ${trackingSheetExpanded ? "is-sheet-expanded" : ""}`}>
       {arrivalToast && dispatch && (
         <div className="arrival-toast" role="status" aria-live="polite">
           <Check size={18} />
@@ -527,7 +529,13 @@ export default function PatientPanel({
         </div>
       )}
       {demoActionMessage && <div className="demo-action-toast" role="status">{demoActionMessage}</div>}
-      <div className="panel-heading patient-heading">
+      <div className="panel-heading patient-heading" onTouchStart={(event) => { sheetTouchStart.current = event.touches[0]?.clientY ?? null; }} onTouchEnd={(event) => {
+        const endY = event.changedTouches[0]?.clientY;
+        if (sheetTouchStart.current !== null && endY !== undefined && Math.abs(endY - sheetTouchStart.current) > 35) {
+          setTrackingSheetExpanded(endY < sheetTouchStart.current);
+        }
+        sheetTouchStart.current = null;
+      }}>
         <div>
           <span className="eyebrow"><ShieldCheck size={13} /> PATIENT ASSIST</span>
           <h1>{isTrackingFocus ? "Emergency tracking" : "Find care nearby"}</h1>
@@ -536,7 +544,10 @@ export default function PatientPanel({
             : "Road-aware options, ranked by live dispatch ETA."}</p>
         </div>
         {isTrackingFocus
-          ? location && <span className="tracking-location-pill"><MapPin size={12} /> {location.lat.toFixed(4)}, {location.lng.toFixed(4)}</span>
+          ? <div className="tracking-sheet-actions">
+            <button type="button" className="tracking-sheet-call" onClick={() => showDemoAction("Call Hospital Desk")}><Phone size={13} /> Call</button>
+            <button type="button" className="tracking-sheet-details" aria-expanded={trackingSheetExpanded} onClick={() => setTrackingSheetExpanded((expanded) => !expanded)}>{trackingSheetExpanded ? "Collapse" : "Details"} <ChevronDown size={13} /></button>
+          </div>
           : <div className="patient-header-actions">
             <button type="button" className="emergency-108-button" onClick={() => showDemoAction("Call 108")}><Phone size={13} /> Call 108 · Demo</button>
             <div className="patient-emergency-badge"><Siren size={16} /> 24/7</div>
