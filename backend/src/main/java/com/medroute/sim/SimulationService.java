@@ -559,17 +559,21 @@ public class SimulationService {
     private void progressHospitalDispatches() {
         List<HospitalProgress> active = jdbcTemplate.query(
                 "SELECT id, workflow_status, accepted_at, dispatched_at, initial_eta_seconds, " +
+                        "arrived_at, hospital_arrived_at, " +
                         "sim_speed_multiplier, traffic_segments_json, distance_km, route_coords_json, " +
                         "hospital_name, patient_lat, patient_lng, hospital_lat, hospital_lng, " +
                         "hospital_distance_km, dest_facility_id " +
                         "FROM dispatch_requests " +
-                        "WHERE workflow_status IN ('ACCEPTED', 'DISPATCHED', 'ARRIVING', 'EN_ROUTE_TO_HOSPITAL') " +
+                        "WHERE workflow_status IN ('ACCEPTED', 'DISPATCHED', 'ARRIVING', 'ARRIVED', " +
+                        "'EN_ROUTE_TO_HOSPITAL', 'HOSPITAL_ARRIVED') " +
                         "ORDER BY id",
                 (resultSet, rowNumber) -> new HospitalProgress(
                         resultSet.getLong("id"),
                         resultSet.getString("workflow_status"),
                         resultSet.getTimestamp("accepted_at"),
                         resultSet.getTimestamp("dispatched_at"),
+                        resultSet.getTimestamp("arrived_at"),
+                        resultSet.getTimestamp("hospital_arrived_at"),
                         resultSet.getInt("initial_eta_seconds"),
                         resultSet.getDouble("sim_speed_multiplier"),
                         resultSet.getString("traffic_segments_json"),
@@ -585,6 +589,32 @@ public class SimulationService {
         Instant now = Instant.now();
         boolean snapshotChanged = false;
         for (HospitalProgress dispatch : active) {
+            if ("ARRIVED".equals(dispatch.workflowStatus())) {
+                if (dispatch.arrivedAt() != null && Duration.between(dispatch.arrivedAt().toInstant(), now).toSeconds() >= 18) {
+                    try {
+                        dispatchService.advanceHospitalRequest(dispatch.requestId(), "EN_ROUTE_TO_HOSPITAL");
+                        liveWebSocketHandler.broadcast("dispatch_update", getDispatchUpdatePayload(dispatch.requestId()));
+                        snapshotChanged = true;
+                    } catch (IllegalStateException raceWithDeskOverride) {
+                        // A Hospital Desk override may have advanced the same request first.
+                    }
+                }
+                continue;
+            }
+            if ("HOSPITAL_ARRIVED".equals(dispatch.workflowStatus())) {
+                if (dispatch.hospitalArrivedAt() != null && Duration.between(dispatch.hospitalArrivedAt().toInstant(), now).toSeconds() >= 13) {
+                    try {
+                        dispatchService.advanceHospitalRequest(dispatch.requestId(), "COMPLETED");
+                        liveWebSocketHandler.broadcast("dispatch_update", getDispatchUpdatePayload(dispatch.requestId()));
+                        snapshotChanged = true;
+                    } catch (IllegalStateException raceWithDeskOverride) {
+                        // A Hospital Desk may confirm handover before the demo dwell completes.
+                    }
+                }
+                continue;
+            }
+            if ("EN_ROUTE_TO_HOSPITAL".equals(dispatch.workflowStatus())
+                    && (dispatch.hospitalLat() == null || dispatch.hospitalLng() == null)) continue;
             if (dispatch.route().size() < 2 || dispatch.patientLat() == null || dispatch.patientLng() == null) {
                 continue;
             }
@@ -594,15 +624,15 @@ public class SimulationService {
                 continue;
             }
             double elapsedSeconds = Math.max(0.0, Duration.between(start.toInstant(), now).toMillis() / 1000.0);
-            double durationSeconds = dispatch.initialEtaSeconds() > 0
-                    ? dispatch.initialEtaSeconds() : appProperties.getDemoDriveDurationSeconds();
+            double durationSeconds = Math.max(300.0, dispatch.initialEtaSeconds() > 0
+                    ? dispatch.initialEtaSeconds() : appProperties.getDemoDriveDurationSeconds());
             double speedMultiplier = dispatch.simSpeedMultiplier() > 0
                     ? dispatch.simSpeedMultiplier() : 1.0;
-            double mobilizationSeconds = 60.0;
+            double mobilizationSeconds = 8.0;
             if (dispatch.dispatchedAt() == null && elapsedSeconds < mobilizationSeconds) continue;
             double travelElapsedSeconds = dispatch.dispatchedAt() == null
                     ? 0.0 : elapsedSeconds;
-            double progress = simulatedProgress(Math.max(1.0, durationSeconds),
+            double progress = simulatedProgress(durationSeconds,
                     travelElapsedSeconds, speedMultiplier);
             double distanceKm = dispatch.distanceKm() == null ? 0.0 : dispatch.distanceKm();
             double fallbackSpeedKmh = durationSeconds > 0
@@ -615,13 +645,23 @@ public class SimulationService {
             double targetLng = legTwo ? dispatch.hospitalLng() : dispatch.patientLng();
             boolean atTarget = progress >= 1.0 || withinArrivalGeofence(
                     position[1], position[0], targetLat, targetLng, appProperties.getArrivalGeofenceMeters());
-            if (atTarget) position = new double[]{targetLng, targetLat};
+            if (atTarget) {
+                String movedStatus = dispatchService.recordHospitalVehicleLocation(
+                        dispatch.requestId(), targetLat, targetLng, 0.0, true);
+                if (!dispatch.workflowStatus().equals(movedStatus)) {
+                    dispatchService.logEvent(state.simRunId(), state.simClockMin(),
+                            "HOSPITAL_DISPATCH_" + movedStatus, dispatch.requestId(), null,
+                            Map.of("workflowStatus", movedStatus, "remainingEtaSeconds", 0));
+                }
+                liveWebSocketHandler.broadcast("dispatch_update", getDispatchUpdatePayload(dispatch.requestId()));
+                snapshotChanged = true;
+                continue;
+            }
             int remainingSeconds = atTarget ? 0
-                    : (int) Math.ceil(Math.max(0, durationSeconds * (1.0 - progress)));
+                    : (int) Math.ceil(Math.max(0, durationSeconds * (1.0 - progress) / speedMultiplier));
             double remainingKm = atTarget ? 0.0 : Math.max(0.0, distanceKm * (1.0 - progress));
             double[] markerPosition = position;
-            String nextStatus = atTarget ? (legTwo ? "HOSPITAL_ARRIVED" : "ARRIVED")
-                    : legTwo ? "EN_ROUTE_TO_HOSPITAL"
+            String nextStatus = legTwo ? "EN_ROUTE_TO_HOSPITAL"
                     : progress >= 0.75 || "ARRIVING".equals(dispatch.workflowStatus()) ? "ARRIVING" : "DISPATCHED";
             Timestamp estimatedArrival = Timestamp.from(now.plusSeconds(remainingSeconds));
             Integer updated = transactionTemplate.execute(transactionStatus -> {
@@ -636,7 +676,8 @@ public class SimulationService {
                                 nullableInteger(resultSet, "dest_facility_id"))
                                 : null,
                         dispatch.requestId());
-                if (locked == null || !Set.of("ACCEPTED", "DISPATCHED", "ARRIVING", "EN_ROUTE_TO_HOSPITAL").contains(locked.workflowStatus())) {
+                if (locked == null || !Set.of("ACCEPTED", "DISPATCHED", "ARRIVING", "EN_ROUTE_TO_HOSPITAL").contains(locked.workflowStatus())
+                        || !locked.workflowStatus().equals(dispatch.workflowStatus())) {
                     return 0;
                 }
                 if ("COMPLETED".equals(nextStatus) && locked.ambulanceId() != null) {
@@ -1523,6 +1564,8 @@ public class SimulationService {
             String workflowStatus,
             Timestamp acceptedAt,
             Timestamp dispatchedAt,
+            Timestamp arrivedAt,
+            Timestamp hospitalArrivedAt,
             int initialEtaSeconds,
             double simSpeedMultiplier,
             String trafficSegmentsJson,

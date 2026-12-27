@@ -15,6 +15,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { api, getTrafficTileUrlTemplate } from "@/lib/api";
 import { calmGuidanceForEta } from "@/lib/calmGuidance";
 import { driverProfileForUnit } from "@/lib/driverProfiles";
+import { formatDispatchStatus } from "@/lib/dispatchStatus";
 import type { RealRoadAlternative } from "@/lib/realRoadRoute";
 import {
   cumulativePolylineLengths,
@@ -277,10 +278,13 @@ function remainingTrafficFeatures(
 function trackingMarkerElement(dispatch: TrackPayload): HTMLElement {
   const marker = document.createElement("div");
   marker.className = "tracking-ambulance-map-marker";
-  marker.setAttribute("aria-label", "Live ambulance position");
   const status = dispatch.workflowStatus ?? dispatch.status;
-  if (status === "ARRIVED") {
-    marker.innerHTML = "<span class=\"tracking-map-vehicle\" aria-hidden=\"true\"><svg viewBox=\"0 0 24 24\" fill=\"none\"><path d=\"M3 7.5h11.5v10H3zM14.5 11h3.8l2.7 3v3.5h-6.5z\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linejoin=\"round\"/><circle cx=\"7\" cy=\"18\" r=\"2\" fill=\"currentColor\"/><circle cx=\"18\" cy=\"18\" r=\"2\" fill=\"currentColor\"/></svg></span><span class=\"tracking-map-pill\"><b>At pickup · Waiting for boarding</b></span>";
+  marker.setAttribute("aria-label", `Live ambulance position · ${formatDispatchStatus(status)}`);
+  if (["ARRIVED", "HOSPITAL_ARRIVED", "COMPLETED"].includes(status ?? "")) {
+    const label = status === "ARRIVED" ? "At pickup · Crew with patient"
+      : status === "COMPLETED" ? "Trip completed" : "At hospital ER";
+    marker.classList.add(status === "HOSPITAL_ARRIVED" ? "is-hospital-arrived" : "is-pickup-arrived");
+    marker.innerHTML = `<span class="tracking-map-vehicle" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><path d="M3 7.5h11.5v10H3zM14.5 11h3.8l2.7 3v3.5h-6.5z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><circle cx="7" cy="18" r="2" fill="currentColor"/><circle cx="18" cy="18" r="2" fill="currentColor"/></svg></span><span class="tracking-map-pill"><b>${label}</b></span>`;
     return marker;
   }
   const eta = dispatch.remainingEtaSeconds === null

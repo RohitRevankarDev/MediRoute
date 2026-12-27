@@ -127,7 +127,8 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.GET, "/api/hospital/state")
                         .hasAnyRole("HOSPITAL_DESK", "CONTROL_ROOM")
                         .requestMatchers("/api/requests/*/accept", "/api/requests/*/decline",
-                                "/api/requests/*/status", "/api/requests/*/simulation-speed")
+                                "/api/requests/*/status", "/api/requests/*/simulation-speed",
+                                "/api/requests/*/telemetry")
                         .hasAnyRole("HOSPITAL_DESK", "CONTROL_ROOM")
                         .requestMatchers("/api/roads/**", "/api/hospitals/**", "/api/units/**",
                                 "/api/sim/**", "/api/benchmark/**", "/api/replay/**", "/api/export/**")

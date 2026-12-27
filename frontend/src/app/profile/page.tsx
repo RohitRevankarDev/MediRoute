@@ -6,6 +6,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import { ArrowLeft, Check, Clock3, LogOut, ShieldCheck } from "lucide-react";
 import RoleGuard from "@/components/RoleGuard";
 import { api } from "@/lib/api";
+import { formatDispatchStatus } from "@/lib/dispatchStatus";
 import type { TrackPayload, UserProfile } from "@/lib/types";
 
 const PATIENT_ROLES: UserProfile["role"][] = ["PATIENT"];
@@ -140,7 +141,7 @@ function PatientProfileContent() {
                 <article className="profile-history-item" key={request.requestId}>
                   <div><strong>{request.hospitalName ?? "Hospital coordination"}</strong><small>Request #{request.requestId} · {localDate(request.requestedAt ?? request.createdAt)}</small></div>
                   <span className={`profile-status-badge profile-status-${(request.workflowStatus ?? request.status).toLowerCase()}`}>
-                    {request.workflowStatus ?? request.status}
+                    {formatDispatchStatus(request.workflowStatus ?? request.status)}
                   </span>
                   <span>Response · {responseTime(request)}<small>Total SLA · {totalResponseTime(request)}</small></span>
                   <span className={request.paymentStatus && request.paymentStatus !== "PENDING" ? "profile-payment-badge" : "profile-payment-pending"}>

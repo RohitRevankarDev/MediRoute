@@ -253,15 +253,21 @@ function HospitalDeskContent() {
   };
 
   const completeRequest = async (dispatch: TrackPayload) => {
-    if (!["ARRIVED", "HOSPITAL_ARRIVED"].includes(dispatch.status) || busyRequestId !== null) return;
+    if (!["DISPATCHED", "ARRIVING", "ARRIVED", "EN_ROUTE_TO_HOSPITAL", "HOSPITAL_ARRIVED"].includes(dispatch.status) || busyRequestId !== null) return;
     setBusyRequestId(dispatch.requestId);
     setMessage("");
     try {
-      const nextStatus = dispatch.status === "HOSPITAL_ARRIVED" ? "COMPLETED" : "EN_ROUTE_TO_HOSPITAL";
+      const nextStatus = ["DISPATCHED", "ARRIVING"].includes(dispatch.status) ? "ARRIVED"
+        : dispatch.status === "ARRIVED" ? "EN_ROUTE_TO_HOSPITAL"
+        : dispatch.status === "EN_ROUTE_TO_HOSPITAL" ? "HOSPITAL_ARRIVED" : "COMPLETED";
       await api.advanceHospitalRequest(dispatch.requestId, nextStatus);
       setMessage(dispatch.status === "HOSPITAL_ARRIVED"
         ? `Handover completed for request #${dispatch.requestId}.`
-        : `Pickup confirmed for request #${dispatch.requestId}. Crew is heading to the hospital.`);
+        : ["DISPATCHED", "ARRIVING"].includes(dispatch.status)
+          ? `Pickup marked for request #${dispatch.requestId}.`
+        : dispatch.status === "EN_ROUTE_TO_HOSPITAL"
+          ? `ER arrival marked for request #${dispatch.requestId}. Confirm handover when ready.`
+          : `Crew departed for request #${dispatch.requestId}.`);
       await Promise.all([refreshDispatches(), refreshState()]);
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "The dispatch status could not be updated.");
@@ -424,10 +430,10 @@ function HospitalDeskContent() {
                   </strong>
               )}
             </div>
-            {["ARRIVED", "HOSPITAL_ARRIVED"].includes(status) && (
+            {["DISPATCHED", "ARRIVING", "ARRIVED", "EN_ROUTE_TO_HOSPITAL", "HOSPITAL_ARRIVED"].includes(status) && (
               <div className="hospital-sos-actions">
                 <button type="button" className="button button-primary" disabled={busyRequestId !== null} onClick={() => void completeRequest(dispatch)}>
-                  <Check size={15} /> {busyRequestId === dispatch.requestId ? "Updating…" : status === "HOSPITAL_ARRIVED" ? "Confirm Handover · Complete Trip" : "Confirm Pickup · Heading to Hospital"}
+                  <Check size={15} /> {busyRequestId === dispatch.requestId ? "Updating…" : status === "HOSPITAL_ARRIVED" ? "Confirm Handover · Complete Trip" : status === "EN_ROUTE_TO_HOSPITAL" ? "Mark Arrived at ER" : status === "ARRIVED" ? "Depart Now · Start Hospital Trip" : "Mark Arrived at Pickup"}
                 </button>
               </div>
             )}

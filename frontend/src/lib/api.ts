@@ -362,7 +362,7 @@ export const api = {
       `/api/requests/${requestId}/decline`,
       { method: "PATCH" },
     ),
-  advanceHospitalRequest: (requestId: number, status: "EN_ROUTE_TO_HOSPITAL" | "COMPLETED" = "COMPLETED") =>
+  advanceHospitalRequest: (requestId: number, status: "ARRIVED" | "EN_ROUTE_TO_HOSPITAL" | "HOSPITAL_ARRIVED" | "COMPLETED" = "COMPLETED") =>
     request<TrackPayload>(`/api/requests/${requestId}/status`, {
       method: "PATCH",
       ...jsonBody({ status }),

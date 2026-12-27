@@ -377,6 +377,20 @@ public class ApiController {
         return track;
     }
 
+    @PostMapping("/requests/{requestId}/telemetry")
+    public Map<String, Object> hospitalVehicleTelemetry(
+            @PathVariable long requestId,
+            @Valid @RequestBody HospitalVehicleTelemetryBody body,
+            Authentication authentication) {
+        requireHospitalRequestScope(requestId, requireCaller(authentication));
+        dispatchService.recordHospitalVehicleLocation(requestId, body.latitude(), body.longitude(),
+                body.speedKmh(), Boolean.TRUE.equals(body.routeComplete()));
+        Map<String, Object> track = simulationService.getTrackPayload(requestId);
+        liveWebSocketHandler.broadcast("dispatch_update", simulationService.getDispatchUpdatePayload(requestId));
+        liveWebSocketHandler.broadcast("state_snapshot", simulationService.getFullStateSnapshot());
+        return track;
+    }
+
     @PatchMapping("/requests/{requestId}/payment")
     public Map<String, Object> updateHospitalPayment(
             @PathVariable long requestId,
@@ -730,6 +744,13 @@ public class ApiController {
     }
 
     public record HospitalStatusBody(@NotNull String status) {
+    }
+
+    public record HospitalVehicleTelemetryBody(
+            @NotNull @DecimalMin("-90.0") @DecimalMax("90.0") Double latitude,
+            @NotNull @DecimalMin("-180.0") @DecimalMax("180.0") Double longitude,
+            @NotNull @DecimalMin("0.0") @DecimalMax("250.0") Double speedKmh,
+            Boolean routeComplete) {
     }
 
     public record CancelDispatchBody(@Size(max = 120) String reason) {

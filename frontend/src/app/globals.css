@@ -3536,12 +3536,14 @@ select:focus-visible {
 .tracking-peek-badge strong { max-width: 100%; font-size: 15px; font-variant-numeric: tabular-nums; line-height: 1.1; overflow-wrap: anywhere; }
 .tracking-peek-badge span { max-width: 100%; padding: 3px 6px; color: #426256; background: #eff7f2; border-radius: 6px; font-size: 8px; font-weight: 760; line-height: 1.2; overflow-wrap: anywhere; }
 .tracking-peek-metrics { margin: 7px 0 10px; color: #788780; font-size: 10px; line-height: 1.35; overflow-wrap: anywhere; }
-.tracking-compact-steps { position: relative; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); margin: 1px 1px 11px; }
-.tracking-compact-steps::before { position: absolute; top: 6px; right: 12.5%; left: 12.5%; height: 2px; content: ""; background: #e3ebe6; }
+.tracking-compact-steps { position: relative; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); margin: 1px 1px 11px; }
+.tracking-compact-steps::before { position: absolute; top: 6px; right: 10%; left: 10%; height: 2px; content: ""; background: #e3ebe6; }
 .tracking-compact-step { position: relative; z-index: 1; display: grid; min-width: 0; justify-items: center; gap: 4px; color: #87938d; }
 .tracking-compact-step.is-active { color: #14805e; }
+.tracking-compact-step.is-complete { color: #14805e; }
 .tracking-compact-dot { display: grid; width: 14px; height: 14px; place-items: center; color: #fff; background: #e4ebe7; border: 2px solid #fff; border-radius: 50%; }
 .tracking-compact-step.is-active .tracking-compact-dot { background: #13815e; }
+.tracking-compact-step.is-complete .tracking-compact-dot { background: #13815e; }
 .tracking-compact-step small { max-width: 100%; font-size: 9px; font-weight: 700; line-height: 1; }
 .tracking-peek-crew { display: flex; min-width: 0; align-items: center; gap: 8px; padding-top: 9px; border-top: 1px solid #edf1ee; }
 .tracking-avatar { display: grid; width: 34px; height: 34px; flex: 0 0 34px; place-items: center; color: #17684d; background: #eaf6ee; border-radius: 50%; font-size: 11px; font-weight: 800; }
@@ -6985,6 +6987,7 @@ textarea:focus-visible {
 .map-layer-popover button > span:last-child { margin-left: auto; color: #738278; font-size: 10px; font-weight: 550; }
 .compass-reset { width: auto; min-width: 40px; padding: 0 9px; border-radius: 999px; font-size: 10px; font-weight: 800; }
 .tracking-map-pill { transform: translate(68px, -24px); }
+.tracking-ambulance-map-marker.is-hospital-arrived .tracking-map-pill { transform: translate(48px, -38px); }
 .tracking-map-pill b { display: block; margin-bottom: 2px; }
 .tracking-map-pill > span { white-space: nowrap; }
 

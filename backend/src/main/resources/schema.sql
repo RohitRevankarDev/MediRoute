@@ -137,6 +137,7 @@ CREATE TABLE IF NOT EXISTS dispatch_requests (
     completed_at DATETIME(3) NULL,
     workflow_status VARCHAR(30) NULL,
     boarded_at DATETIME(3) NULL,
+    movement_condition_since_at DATETIME(3) NULL,
     cancel_reason VARCHAR(120) NULL,
     cancelled_at DATETIME(3) NULL,
     requested_at DATETIME(3) NULL,

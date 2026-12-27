@@ -47,6 +47,7 @@ public final class DispatchTrackingSchemaMigration {
         columns.put("arrived_at", "DATETIME(3) NULL");
         columns.put("hospital_arrived_at", "DATETIME(3) NULL");
         columns.put("boarded_at", "DATETIME(3) NULL");
+        columns.put("movement_condition_since_at", "DATETIME(3) NULL");
         columns.put("cancel_reason", "VARCHAR(120) NULL");
         columns.put("cancelled_at", "DATETIME(3) NULL");
         columns.put("hospital_id", "INT NULL");

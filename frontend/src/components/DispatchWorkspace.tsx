@@ -583,14 +583,6 @@ export default function DispatchWorkspace({ initialMode = "patient" }: { initial
     return dispatch;
   }, [snapshot, patientLocation, patientSessionId, authUser, locationAccuracyMeters, refreshState]);
 
-  const updatePatientPayment = useCallback(async (
-    status: "PAID_UPI_DEMO" | "PAID_CASH" | "COVERED_FREE",
-  ) => {
-    if (!patientDispatch) throw new Error("The completed dispatch could not be loaded.");
-    const updated = await api.updateHospitalPayment(patientDispatch.requestId, status);
-    setPatientDispatch(updated);
-  }, [patientDispatch]);
-
   const updatePatientDetails = useCallback(async (details: {
     patientDisplayName?: string;
     patientContactPhone?: string;
@@ -607,13 +599,6 @@ export default function DispatchWorkspace({ initialMode = "patient" }: { initial
     await refreshPatientDispatch();
     void refreshState();
   }, [refreshPatientDispatch, refreshState]);
-
-  const advancePatientDispatch = useCallback(async (status: "EN_ROUTE_TO_HOSPITAL" | "COMPLETED") => {
-    if (!patientDispatch) throw new Error("The active dispatch could not be loaded.");
-    const updated = await api.advanceHospitalRequest(patientDispatch.requestId, status);
-    setPatientDispatch(updated);
-    void refreshState();
-  }, [patientDispatch, refreshState]);
 
   const startNewPatientSession = useCallback(() => {
     const url = new URL(window.location.href);
@@ -1020,11 +1005,9 @@ export default function DispatchWorkspace({ initialMode = "patient" }: { initial
               onCreateSos={createHospitalSos}
               onCancelDispatch={cancelPatientDispatch}
               onStartNewRequest={startNewPatientSession}
-              onPayment={updatePatientPayment}
               onOrderMedicine={createMedicineRequest}
               signedInUser={authUser}
               onAuthUser={setAuthUser}
-              onAdvanceDispatch={advancePatientDispatch}
               onUpdatePatientDetails={updatePatientDetails}
               onTrackingExpandedChange={setTrackingSheetExpanded}
             />
