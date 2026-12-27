@@ -516,8 +516,32 @@ export default function CityMap({
   const [trafficStatusError, setTrafficStatusError] = useState("");
   const [layersOpen, setLayersOpen] = useState(false);
   const [mapBearing, setMapBearing] = useState(0);
+  const [trackingSheetHeight, setTrackingSheetHeight] = useState(0);
   const trafficTilesVisibleRef = useRef(trafficTilesVisible);
   trafficTilesVisibleRef.current = trafficTilesVisible;
+
+  useEffect(() => {
+    if (mode !== "patient" || !trackingDispatch) {
+      setTrackingSheetHeight(0);
+      return;
+    }
+    const panel = document.querySelector<HTMLElement>(".patient-panel-tracking");
+    if (!panel) return;
+    const updateLayout = () => {
+      setTrackingSheetHeight(panel.getBoundingClientRect().height);
+      mapRef.current?.resize();
+    };
+    updateLayout();
+    const observer = new ResizeObserver(updateLayout);
+    observer.observe(panel);
+    window.addEventListener("resize", updateLayout);
+    window.visualViewport?.addEventListener("resize", updateLayout);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", updateLayout);
+      window.visualViewport?.removeEventListener("resize", updateLayout);
+    };
+  }, [mode, trackingDispatch?.requestId]);
 
   useEffect(() => {
     let active = true;
@@ -1406,7 +1430,7 @@ export default function CityMap({
   const selectedLocationRef = useRef("");
   useEffect(() => {
     const map = mapRef.current;
-    if (!map || !mapReady || mode !== "patient" || !patientLocation) return;
+    if (!map || !mapReady || mode !== "patient" || !patientLocation || trackingDispatch) return;
     const key = `${mode}:${patientLocation.lat}:${patientLocation.lng}`;
     if (selectedLocationRef.current === key) return;
     selectedLocationRef.current = key;
@@ -1416,7 +1440,7 @@ export default function CityMap({
       duration: 800,
       essential: true,
     });
-  }, [patientLocation?.lat, patientLocation?.lng, mapReady, mode]);
+  }, [patientLocation?.lat, patientLocation?.lng, mapReady, mode, Boolean(trackingDispatch)]);
 
   useEffect(() => {
     const map = mapRef.current;
@@ -1464,22 +1488,28 @@ export default function CityMap({
     );
   }, [mapReady, routePreview, routePreviewLeg2, routePreviewAlternate, selectedRequestId, snapshot]);
 
-  const fittedTrackingRequestRef = useRef<number | null>(null);
+  const fittedTrackingRequestRef = useRef("");
   useEffect(() => {
     const map = mapRef.current;
     const status = trackingDispatch?.workflowStatus ?? trackingDispatch?.status;
     const route = trackingDispatch?.routeCoords ?? [];
-    if (!map || !mapReady || mode !== "patient" || !trackingDispatch ||
-        !["ACCEPTED", "DISPATCHED", "ARRIVING", "ARRIVED", "COMPLETED"].includes(status ?? "") ||
-        route.length < 2 || fittedTrackingRequestRef.current === trackingDispatch.requestId) return;
-    fittedTrackingRequestRef.current = trackingDispatch.requestId;
-    const lngs = route.map(([lng]) => lng);
-    const lats = route.map(([, lat]) => lat);
+    if (!map || !mapReady || mode !== "patient" || !trackingDispatch || !status ||
+        (window.innerWidth < 1024 && trackingSheetHeight === 0)) return;
+    const fitKey = `${trackingDispatch.requestId}:${status}`;
+    if (fittedTrackingRequestRef.current === fitKey) return;
+    fittedTrackingRequestRef.current = fitKey;
+    const coordinates = route.length > 1
+      ? route
+      : patientLocation ? [[patientLocation.lng, patientLocation.lat] as Position] : [];
+    if (coordinates.length === 0) return;
+    const lngs = coordinates.map(([lng]) => lng);
+    const lats = coordinates.map(([, lat]) => lat);
+    const desktop = window.innerWidth >= 1024;
     map.fitBounds(
       [[Math.min(...lngs), Math.min(...lats)], [Math.max(...lngs), Math.max(...lats)]],
-      { padding: { top: 82, right: 88, bottom: 82, left: 88 }, duration: 850, maxZoom: 15 },
+      { padding: { top: 54, right: 48, bottom: Math.max(52, trackingSheetHeight + 20), left: desktop ? 390 : 48 }, duration: 850, maxZoom: coordinates.length > 1 ? 15 : 14 },
     );
-  }, [mapReady, mode, trackingDispatch]);
+  }, [mapReady, mode, trackingDispatch, patientLocation?.lat, patientLocation?.lng, trackingSheetHeight]);
 
   useEffect(() => {
     const map = mapRef.current;
@@ -1517,6 +1547,12 @@ export default function CityMap({
     if (map && coordinate) map.flyTo({ center: coordinate, zoom: 13.5, duration: 700 });
   };
 
+  const trackingPadding = () => ({
+    top: 54,
+    right: 48,
+    bottom: Math.max(52, trackingSheetHeight + 20),
+    left: window.innerWidth >= 1024 ? 390 : 48,
+  });
   const recenterRoute = () => {
     const map = mapRef.current;
     const route = trackingDispatch?.routeCoords ?? [];
@@ -1528,7 +1564,7 @@ export default function CityMap({
     const lats = route.map(([, lat]) => lat);
     map.fitBounds(
       [[Math.min(...lngs), Math.min(...lats)], [Math.max(...lngs), Math.max(...lats)]],
-      { padding: { top: 82, right: 88, bottom: 82, left: 88 }, duration: 750, maxZoom: 15 },
+      { padding: trackingPadding(), duration: 750, maxZoom: 15 },
     );
   };
 
@@ -1596,7 +1632,7 @@ export default function CityMap({
   const nextTurn = routePreview?.turns[0]?.instructionText ?? "Follow the highlighted road to the destination.";
 
   return (
-    <section className={`city-map-shell ${mode === "control" ? "city-map-dark" : ""}`} aria-label="Interactive city map">
+    <section className={`city-map-shell ${mode === "control" ? "city-map-dark" : ""}`} aria-label="Interactive city map" style={{ ["--tracking-sheet-height" as string]: `${trackingSheetHeight}px` }}>
       <div ref={containerRef} className="city-map-canvas" />
       {!mapReady && <div className="map-loading map-loading-overlay" role="status"><span className="map-loading-pulse" />Connecting to OpenFreeMap…</div>}
       {mapError && (
@@ -1617,11 +1653,12 @@ export default function CityMap({
           )}
           <button type="button" onClick={switchStyle}>{styleMode === "day" ? <Moon size={15} /> : <Sun size={15} />} Map theme <span>{styleMode === "day" ? "Light" : "Dark"}</span></button>
         </div>}
-        {Math.abs(mapBearing) > 0.5 && <button type="button" className="map-control-button compass-reset" onClick={resetBearing} title="Reset compass"><Compass size={16} /> N</button>}
+        {Math.abs(mapBearing) > 0.5 && !(mode === "patient" && trackingDispatch) && <button type="button" className="map-control-button compass-reset" onClick={resetBearing} title="Reset compass"><Compass size={16} /> N</button>}
       </div>
-      <div className="map-bottom-controls">
+      <div className={`map-bottom-controls ${mode === "patient" && trackingDispatch ? "map-tracking-controls" : ""}`} style={mode === "patient" && trackingDispatch ? { bottom: `${trackingSheetHeight + 12}px` } : undefined}>
         <button type="button" className="map-control-button" title="Locate me" onClick={recenter}><LocateFixed size={17} /></button>
         {mode === "patient" && trackingDispatch?.routeCoords && trackingDispatch.routeCoords.length > 1 && <button type="button" className="map-control-button" title="Fit route" onClick={recenterRoute}><span className="fit-route-icon">↗</span></button>}
+        {mode === "patient" && trackingDispatch && Math.abs(mapBearing) > 0.5 && <button type="button" className="map-control-button" title="Reset compass" onClick={resetBearing}><Compass size={17} /></button>}
         <div className="map-zoom-joined"><button type="button" className="map-control-button map-zoom-button" title="Zoom in" onClick={() => mapRef.current?.zoomIn({ duration: 250 })}>+</button><button type="button" className="map-control-button map-zoom-button" title="Zoom out" onClick={() => mapRef.current?.zoomOut({ duration: 250 })}>−</button></div>
       </div>
 

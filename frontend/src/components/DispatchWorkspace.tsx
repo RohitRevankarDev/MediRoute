@@ -103,6 +103,7 @@ export default function DispatchWorkspace({ initialMode = "patient" }: { initial
   const [connection, setConnection] = useState<ConnectionState>("connecting");
   const [connectionMessage, setConnectionMessage] = useState("");
   const [mobilePanelOpen, setMobilePanelOpen] = useState(true);
+  const [trackingSheetExpanded, setTrackingSheetExpanded] = useState(false);
   const [patientLocation, setPatientLocation] = useState<{ lat: number; lng: number }>(DEFAULT_PATIENT_LOCATION);
   const [initialLocationReady, setInitialLocationReady] = useState(false);
   const [locationAccuracyMeters, setLocationAccuracyMeters] = useState<number | null>(null);
@@ -959,6 +960,7 @@ export default function DispatchWorkspace({ initialMode = "patient" }: { initial
       )}
 
       <div className={`workspace-body ${mode === "patient" && patientDispatch ? "workspace-body-tracking" : ""}`}>
+        {mode === "patient" && patientDispatch && trackingSheetExpanded && <button type="button" className="tracking-sheet-backdrop" aria-label="Hide emergency details" onClick={() => setTrackingSheetExpanded(false)} />}
         <div className="map-column">
           <MapClientWrapper
             mode={mode}
@@ -1024,6 +1026,7 @@ export default function DispatchWorkspace({ initialMode = "patient" }: { initial
               onAuthUser={setAuthUser}
               onAdvanceDispatch={advancePatientDispatch}
               onUpdatePatientDetails={updatePatientDetails}
+              onTrackingExpandedChange={setTrackingSheetExpanded}
             />
           ) : (
             <ControlRoomPanel

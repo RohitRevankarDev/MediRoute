@@ -1,6 +1,6 @@
 "use client";
 
-import { AlertTriangle, ArrowUpRight, Check, ChevronDown, Clock3, Copy, LocateFixed, MapPin, Navigation, Phone, Pill, Search, ShieldCheck, Siren, Truck } from "lucide-react";
+import { AlertTriangle, ArrowUpRight, Check, ChevronDown, ChevronUp, Clock3, Copy, LocateFixed, MapPin, Navigation, Phone, Pill, Search, ShieldCheck, Siren, Truck } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { api, searchAddress } from "@/lib/api";
 import { APP_NAME } from "@/lib/brand";
@@ -56,6 +56,7 @@ interface PatientPanelProps {
     patientContactPhone?: string;
     patientGateNote?: string;
   }) => Promise<void>;
+  onTrackingExpandedChange?: (expanded: boolean) => void;
 }
 
 const BLOOD_GROUPS = ["O_NEG", "O_POS", "A_NEG", "A_POS", "B_NEG", "B_POS", "AB_NEG", "AB_POS"];
@@ -117,6 +118,7 @@ export default function PatientPanel({
   onAuthUser,
   onAdvanceDispatch,
   onUpdatePatientDetails,
+  onTrackingExpandedChange,
 }: PatientPanelProps) {
   const [activeTab, setActiveTab] = useState<"emergency" | "non_emergency">("emergency");
   const [bedType, setBedType] = useState<"" | "ICU_BED" | "GENERAL_BED">("");
@@ -148,7 +150,12 @@ export default function PatientPanel({
   const [patientGateNote, setPatientGateNote] = useState("");
   const [savingPatientDetails, setSavingPatientDetails] = useState(false);
   const [trackingSheetExpanded, setTrackingSheetExpanded] = useState(false);
-  const sheetTouchStart = useRef<number | null>(null);
+  const sheetPointerStart = useRef<number | null>(null);
+  const suppressHandleClick = useRef(false);
+  const updateTrackingSheetExpanded = (expanded: boolean) => {
+    setTrackingSheetExpanded(expanded);
+    onTrackingExpandedChange?.(expanded);
+  };
   const [phoneAuthOpen, setPhoneAuthOpen] = useState(false);
   const [phoneAuthName, setPhoneAuthName] = useState("");
   const [phoneAuthDigits, setPhoneAuthDigits] = useState("");
@@ -188,6 +195,8 @@ export default function PatientPanel({
     setPatientGateNote(dispatch?.patientGateNote ?? "");
     setPatientDetailsMessage("");
     setPatientDetailsError("");
+    setTrackingSheetExpanded(false);
+    onTrackingExpandedChange?.(false);
   }, [dispatch?.requestId]);
 
   useEffect(() => {
@@ -516,6 +525,17 @@ export default function PatientPanel({
     : workflowStatus === "ARRIVING" ? 3
       : workflowStatus === "DISPATCHED" ? 2
         : ["ACCEPTED"].includes(workflowStatus) ? 1 : 0;
+  const compactStep = workflowStatus === "COMPLETED" || workflowStatus === "CANCELLED" ? 3
+    : ["ARRIVED", "EN_ROUTE_TO_HOSPITAL"].includes(workflowStatus) ? 3
+      : ["DISPATCHED", "ARRIVING"].includes(workflowStatus) ? 2
+        : workflowStatus === "ACCEPTED" ? 1 : 0;
+  const trackingHeadline = isCancelled ? "Request cancelled"
+    : isCompleted ? "Emergency complete"
+      : hasReached ? "Ambulance has arrived"
+        : isWaiting ? workflowStatus === "ESCALATED" ? "Finding a hospital" : "Searching nearby hospitals"
+          : isOnHospitalLeg ? "Heading to hospital"
+            : arrivingNow ? "Arriving now"
+              : `Arriving in ${Math.ceil(etaSeconds / 60)} min`;
   const trackingSteps = [
     { title: "Requested", at: dispatch?.requestedAt ?? null },
     { title: "Accepted", at: dispatch?.acceptedAt ?? null },
@@ -578,32 +598,122 @@ export default function PatientPanel({
         </div>
       )}
       {demoActionMessage && <div className="demo-action-toast" role="status">{demoActionMessage}</div>}
-      <div className="panel-heading patient-heading" onTouchStart={(event) => { sheetTouchStart.current = event.touches[0]?.clientY ?? null; }} onTouchEnd={(event) => {
-        const endY = event.changedTouches[0]?.clientY;
-        if (sheetTouchStart.current !== null && endY !== undefined && Math.abs(endY - sheetTouchStart.current) > 35) {
-          setTrackingSheetExpanded(endY < sheetTouchStart.current);
-        }
-        sheetTouchStart.current = null;
-      }}>
+      {!isTrackingFocus && <div className="panel-heading patient-heading">
         <div>
           <span className="eyebrow"><ShieldCheck size={13} /> PATIENT ASSIST</span>
-          <h1>{isCancelled ? "Request cancelled" : isCompleted ? "Emergency complete" : isTrackingFocus ? "Emergency tracking" : "Find care nearby"}</h1>
-          <p>{isTrackingFocus
-            ? `${dispatch?.hospitalName ?? "Your response team"} · Live updates`
-            : "Road-aware options, ranked by live dispatch ETA."}</p>
+          <h1>Find care nearby</h1>
+          <p>Road-aware options, ranked by live dispatch ETA.</p>
         </div>
-        {isTrackingFocus
-          ? <div className="tracking-sheet-actions">
-            {!isCancelled && !isCompleted && <button type="button" className="tracking-sheet-call" onClick={() => showDemoAction("Call Crew")}><Phone size={13} /> Call Crew</button>}
-            {["REQUESTED", "ESCALATED", "DECLINED", "ACCEPTED", "DISPATCHED", "ARRIVING", "ARRIVED"].includes(workflowStatus) &&
-              <button type="button" className="tracking-sheet-cancel" disabled={cancellingSos} onClick={confirmCancelDispatch}>{cancellingSos ? "Cancelling…" : "Cancel"}</button>}
-            <button type="button" className="tracking-sheet-details" aria-expanded={trackingSheetExpanded} onClick={() => setTrackingSheetExpanded((expanded) => !expanded)}>{trackingSheetExpanded ? "Collapse" : "Details"} <ChevronDown size={13} /></button>
-          </div>
-          : <div className="patient-header-actions">
+        <div className="patient-header-actions">
             <button type="button" className="emergency-108-button" onClick={() => showDemoAction("Call 108")}><Phone size={13} /> Call 108 · Demo</button>
             <div className="patient-emergency-badge"><Siren size={16} /> 24/7</div>
-          </div>}
-      </div>
+          </div>
+      </div>}
+
+      {isTrackingFocus && dispatch && <article className={`patient-tracking-card tracking-sheet ${trackingSheetExpanded ? "is-expanded" : "is-collapsed"}`} aria-live="polite">
+        <button
+          type="button"
+          className="tracking-sheet-handle"
+          aria-label={trackingSheetExpanded ? "Collapse emergency details" : "Expand emergency details"}
+          onPointerDown={(event) => { sheetPointerStart.current = event.clientY; event.currentTarget.setPointerCapture(event.pointerId); }}
+          onPointerUp={(event) => {
+            const start = sheetPointerStart.current;
+            sheetPointerStart.current = null;
+            if (start !== null && Math.abs(event.clientY - start) > 24) {
+              suppressHandleClick.current = true;
+              updateTrackingSheetExpanded(event.clientY < start);
+              window.setTimeout(() => { suppressHandleClick.current = false; }, 0);
+            }
+          }}
+          onClick={() => { if (!suppressHandleClick.current) updateTrackingSheetExpanded(!trackingSheetExpanded); }}
+        ><span /></button>
+        <header className="tracking-sheet-sticky-header">
+          <strong>{trackingSheetExpanded ? "Emergency details" : trackingHeadline}</strong>
+          <button type="button" aria-expanded={trackingSheetExpanded} onClick={() => updateTrackingSheetExpanded(!trackingSheetExpanded)}>
+            {trackingSheetExpanded ? "Hide details" : "Details"} {trackingSheetExpanded ? <ChevronDown size={16} /> : <ChevronUp size={16} />}
+          </button>
+        </header>
+        <div className="tracking-sheet-scroll">
+          <section className="tracking-peek-summary">
+            <div className="tracking-peek-heading">
+              <div className="tracking-peek-title"><span className={`tracking-live-dot ${isWaiting ? "is-pulsing" : ""}`} />
+                <h2>{trackingHeadline}</h2></div>
+              <div className="tracking-peek-badge"><strong>{!isWaiting && !isCancelled && !isCompleted && !hasReached && etaSeconds < 600 ? formatElapsed(etaSeconds) : workflowStatus}</strong><span>{workflowStatus} · #{dispatch.requestId}</span></div>
+            </div>
+            <p className="tracking-peek-metrics">
+              {remainingDistance !== null ? `${formatDistance(remainingDistance)} away` : isWaiting ? "Finding the nearest response team" : "Route updating"}
+              {!isWaiting && dispatch.estimatedArrivalAt ? ` · ETA ~${formatLocalTime(dispatch.estimatedArrivalAt)}` : ""}
+              {typeof dispatch.trafficDelaySeconds === "number" ? ` · Live traffic +${Math.max(0, dispatch.trafficDelaySeconds / 60).toFixed(1)} min` : ""}
+            </p>
+            <div className="tracking-compact-steps" aria-label="Dispatch progress">
+              {["Req", "Acc", "Disp", "Arr"].map((label, index) => <div className={`tracking-compact-step ${index <= compactStep ? "is-active" : ""}`} key={label}>
+                <span className="tracking-compact-dot">{index < compactStep ? <Check size={10} /> : ""}</span><small>{label}</small>
+              </div>)}
+            </div>
+            <div className="tracking-peek-crew">
+              <span className="tracking-avatar">{(dispatch.driverName ?? "DR").split(/\s+/).map((part) => part[0]).join("").slice(0, 2).toUpperCase()}</span>
+              <div className="tracking-peek-crew-copy"><strong>{dispatch.driverName ?? (isWaiting ? "Response team" : "Driver details updating")}</strong><small>{dispatch.vehicleNumber ?? dispatch.callSign ?? dispatch.ambulanceType ?? "Ambulance assignment"} · {dispatch.ambulanceType ?? "Unit"}</small></div>
+              <span className="tracking-peek-hospital">{dispatch.hospitalName ?? "Nearby hospital"}</span>
+              {!isCancelled && !isCompleted && <button type="button" className="tracking-call-round" aria-label="Call crew" onClick={() => showDemoAction("Call Crew")}><Phone size={17} /></button>}
+            </div>
+          </section>
+
+          <div className="tracking-detail-sections">
+            <section className="tracking-detail-card">
+              <div className="tracking-detail-title"><Clock3 size={16} /><h3>Live journey</h3></div>
+              <div className="tracking-summary-grid">
+                <div><small>Accepted</small><strong>{formatLocalTime(dispatch.acceptedAt)}</strong></div>
+                <div><small>Arrival estimate</small><strong>{dispatch.estimatedArrivalAt ? formatLocalTime(dispatch.estimatedArrivalAt) : isWaiting ? "Searching" : "Updating"}</strong></div>
+                <div><small>Distance</small><strong>{remainingDistance === null ? "—" : formatDistance(remainingDistance)}</strong></div>
+                <div><small>Traffic delay</small><strong>{typeof dispatch.trafficDelaySeconds === "number" ? `+${(Math.max(0, dispatch.trafficDelaySeconds) / 60).toFixed(1)} min` : "Updating"}</strong></div>
+                <div><small>Request</small><strong>#{dispatch.requestId}</strong></div>
+              </div>
+            </section>
+
+            <section className="tracking-detail-card">
+              <div className="tracking-detail-title"><Navigation size={16} /><h3>Response timeline</h3></div>
+              <ol className="tracking-timeline">
+                {[
+                  { label: "Request sent", at: requestedAt, reached: true },
+                  { label: "Hospital accepted", at: dispatch.acceptedAt, reached: Boolean(dispatch.acceptedAt) },
+                  { label: "Ambulance dispatched", at: dispatch.dispatchedAt, reached: Boolean(dispatch.dispatchedAt) || ["DISPATCHED", "ARRIVING", "ARRIVED", "EN_ROUTE_TO_HOSPITAL", "COMPLETED"].includes(workflowStatus) },
+                  { label: "Arrived at pickup", at: dispatch.arrivedAt, reached: Boolean(dispatch.arrivedAt) || hasReached || isOnHospitalLeg || isCompleted },
+                ].map((step) => <li className={step.reached ? "is-reached" : ""} key={step.label}>
+                  <span className="tracking-timeline-dot">{step.reached && <Check size={11} />}</span><span><strong>{step.label}</strong><small>{step.at ? formatLocalTime(step.at) : "Waiting for update"}</small></span>
+                </li>)}
+              </ol>
+            </section>
+
+            <section className="tracking-detail-card tracking-full-crew">
+              <div className="tracking-detail-title"><Truck size={16} /><h3>Ambulance & hospital</h3></div>
+              <strong className="tracking-detail-hospital">{dispatch.hospitalName ?? "Hospital assignment in progress"}</strong>
+              <p>{dispatch.vehicleNumber ?? dispatch.callSign ?? "Ambulance being assigned"} · {dispatch.ambulanceType ?? "Response unit"}</p>
+              <div className="tracking-detail-person"><span className="tracking-avatar">{(dispatch.driverName ?? "DR").split(/\s+/).map((part) => part[0]).join("").slice(0, 2).toUpperCase()}</span><span><strong>{dispatch.driverName ?? "Response driver"}</strong><small>{dispatch.driverPhone === "DEMO ONLY" ? "Demo contact · no calls" : dispatch.driverPhone ?? "Driver contact pending"}</small></span></div>
+              {dispatch.nurseName && <p className="tracking-detail-nurse">Paramedic / nurse · {dispatch.nurseName}</p>}
+              {!isCancelled && !isCompleted && <button type="button" className="tracking-call-primary" onClick={() => showDemoAction("Call Crew")}><Phone size={16} /> Call Crew</button>}
+            </section>
+
+            <section className="tracking-detail-card">
+              <div className="tracking-detail-title"><MapPin size={16} /><h3>Pickup contact & gate note</h3></div>
+              <div className="tracking-contact-row"><span>{patientDisplayName || dispatch.patientDisplayName || signedInUser?.fullName || "Patient"}</span><strong>{patientContactPhone || dispatch.patientContactPhone || signedInUser?.phone || "Contact not provided"}</strong></div>
+              {!isCancelled && !isCompleted && <form className="tracking-gate-form" onSubmit={(event) => void savePatientDetails(event)}>
+                <input aria-label="Gate or entrance note (optional)" placeholder="Gate / entrance note (optional)" maxLength={200} value={patientGateNote} onChange={(event) => setPatientGateNote(event.target.value)} />
+                <button type="submit" disabled={savingPatientDetails}>{savingPatientDetails ? "Saving…" : "Save gate note"}</button>
+                {patientDetailsMessage && <small role="status">{patientDetailsMessage}</small>}
+                {patientDetailsError && <small className="field-error" role="alert">{patientDetailsError}</small>}
+              </form>}
+            </section>
+
+            {isWaiting && <div className="tracking-wait-note"><span className="tracking-radar"><i /><i /><i /></span><div><strong>{workflowStatus === "DECLINED" ? "Finding the next response team" : `Alerting ${dispatch.hospitalName ?? "Hospital Desk"}`}</strong><small>Sent {formatElapsed(waitingSeconds)} ago · automatic escalation in {formatElapsed(escalationSecondsRemaining)}</small></div></div>}
+            {hasReached && !isCompleted && <button type="button" className="tracking-call-primary" disabled={advanceBusy} onClick={async () => { setAdvanceBusy(true); try { await onAdvanceDispatch("EN_ROUTE_TO_HOSPITAL"); } catch (error) { setSosError(error instanceof Error ? error.message : "The trip could not be started."); } finally { setAdvanceBusy(false); } }}>{advanceBusy ? "Starting trip…" : "Confirm pickup · Head to hospital"}</button>}
+            {isCompleted && <section className="tracking-detail-card"><h3>After-care summary · {formatInr(demoFareTotalInr)}</h3><p>{formatDistance(tripDistanceKm)} traveled · response time {formatElapsed(responseSeconds)}</p>{paymentStatus === "PENDING" ? <div className="tracking-payment-actions"><button type="button" className="button button-primary" disabled={paymentBusy} onClick={() => void choosePayment("PAID_UPI_DEMO")}>Pay via UPI (Demo)</button><button type="button" className="button button-outline" disabled={paymentBusy} onClick={() => void choosePayment("PAID_CASH")}>Paid by Cash</button><button type="button" className="button button-outline button-small" disabled={paymentBusy} onClick={() => void choosePayment("COVERED_FREE")}>Free / Govt 108 Coverage</button></div> : <p>Payment completed · {paymentStatus.replace(/_/g, " ")}</p>}<button type="button" className="button button-primary" onClick={onStartNewRequest}>Start new request</button></section>}
+            {isCancelled && <button type="button" className="button button-primary" onClick={onStartNewRequest}>Book a new ambulance</button>}
+            {cancelError && <div className="cancel-retry-banner" role="alert"><span>{cancelError}</span><button type="button" className="button button-outline button-small" disabled={cancellingSos} onClick={() => void cancelDispatch()}>Retry cancel</button></div>}
+            {["REQUESTED", "ESCALATED", "DECLINED", "ACCEPTED", "DISPATCHED", "ARRIVING", "ARRIVED"].includes(workflowStatus) && <button type="button" className="tracking-cancel-bottom" disabled={cancellingSos} onClick={confirmCancelDispatch}>{cancellingSos ? "Cancelling…" : "Cancel Request"}</button>}
+          </div>
+          <button type="button" className="tracking-sheet-footer-toggle" onClick={() => updateTrackingSheetExpanded(!trackingSheetExpanded)}>{trackingSheetExpanded ? "Hide details" : "View details"} {trackingSheetExpanded ? <ChevronDown size={16} /> : <ChevronUp size={16} />}</button>
+        </div>
+      </article>}
 
       {!isTrackingFocus && <div className="location-tools">
         <label className="search-field">
@@ -661,8 +771,8 @@ export default function PatientPanel({
         </button>
       </div>}
 
-      {(activeTab === "emergency" || isTrackingFocus) && (
-        <div className={`sos-launcher ${isTrackingFocus ? "sos-launcher-focus" : ""}`}>
+      {!isTrackingFocus && activeTab === "emergency" && (
+        <div className="sos-launcher">
           {!dispatch ? (
             <>
               <button
