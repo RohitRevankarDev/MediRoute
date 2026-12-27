@@ -50,6 +50,7 @@ import java.util.Set;
 
 @Service
 public class DispatchService {
+    private static final int CREW_TURNOUT_BUFFER_SECONDS = 60;
     private static final Logger LOGGER = LoggerFactory.getLogger(DispatchService.class);
     private static final double STALE_HOSPITAL_PENALTY_MINS = 6.0;
     private static final int REQUIRED_HOLD_QTY = 1;
@@ -258,11 +259,11 @@ public class DispatchService {
         double hospitalDistanceKm = selectedHospital == null || selectedHospital.distanceKm() <= 0
                 ? distanceKm(hospitalLat, hospitalLng, patientLat, patientLng)
                 : selectedHospital.distanceKm();
-        if (hospitalDistanceKm < 0.05) hospitalDistanceKm = 2.0;
+        hospitalDistanceKm = Math.max(0.01, hospitalDistanceKm);
         int hospitalEtaSeconds = selectedHospital == null || selectedHospital.etaSeconds() <= 0
                 ? (int) Math.ceil(hospitalDistanceKm / 30.0 * 3600.0)
                 : selectedHospital.etaSeconds();
-        hospitalEtaSeconds = Math.max(300, hospitalEtaSeconds);
+        hospitalEtaSeconds = Math.max(1, hospitalEtaSeconds);
         List<double[]> routeCoordinates = hospitalRoute(
                 selectedHospital == null ? null : selectedHospital.routeCoords(),
                 hospitalLat, hospitalLng, patientLat, patientLng);
@@ -540,7 +541,7 @@ public class DispatchService {
                 routing.patientLat(), routing.patientLng());
         List<double[]> routeCoordinates = databaseRouteCoordinates(trafficRoute);
         double distanceKm = Math.max(0.01, trafficRoute.distanceMeters() / 1000.0);
-        int etaSeconds = Math.max(300, trafficRoute.liveDurationSeconds());
+        int etaSeconds = Math.max(1, trafficRoute.liveDurationSeconds());
         Timestamp acceptedAt = Timestamp.from(Instant.now());
         double[] firstCoordinate = routeCoordinates.get(0);
         String unitType = "ALS_AMB".equals(unit.unitClass()) ? "ALS"
@@ -568,8 +569,8 @@ public class DispatchService {
                         "WHERE id = ? AND workflow_status IN ('REQUESTED', 'ESCALATED')",
                 acceptedAt, hospitalName, hospitalPhone,
                 unit.id(), vehicleNumber, ambulanceType, driverName, driverPhone, nurseName,
-                Math.max(300, etaSeconds), Math.max(330, etaSeconds + 30), acceptedAt,
-                Math.max(330, etaSeconds + 30), distanceKm, distanceKm,
+                etaSeconds, etaSeconds + CREW_TURNOUT_BUFFER_SECONDS, acceptedAt,
+                etaSeconds + CREW_TURNOUT_BUFFER_SECONDS, distanceKm, distanceKm,
                 trafficRoute.trafficSource(), trafficRoute.trafficDelaySeconds(),
                 trafficRoute.noTrafficDurationSeconds(), trafficRoute.trafficLevel(),
                 objectMapper.writeValueAsString(trafficRoute.trafficSegments()), acceptedAt,
@@ -741,7 +742,7 @@ public class DispatchService {
             }
             List<double[]> routeCoordinates = databaseRouteCoordinates(trafficRoute);
             double distanceKm = Math.max(0.01, trafficRoute.distanceMeters() / 1000.0);
-            int etaSeconds = Math.max(300, trafficRoute.liveDurationSeconds());
+            int etaSeconds = Math.max(1, trafficRoute.liveDurationSeconds());
             Timestamp acceptedAt = Timestamp.from(Instant.now());
             double[] firstCoordinate = routeCoordinates.get(0);
             String ambulanceType = "ALS_AMB".equals(unit.unitClass()) ? "ALS" : "BLS";
@@ -772,8 +773,8 @@ public class DispatchService {
                             "WHERE id = ? AND workflow_status IN ('REQUESTED', 'ESCALATED')",
                     acceptedAt, acceptedAt, hospitalName, routing.hospitalPhone(),
                     unit.id(), unit.callSign(), ambulanceType, driverName, driverPhone, nurseName,
-                    Math.max(300, etaSeconds), Math.max(330, etaSeconds + 30), acceptedAt,
-                    Math.max(330, etaSeconds + 30), distanceKm, distanceKm,
+                    etaSeconds, etaSeconds + CREW_TURNOUT_BUFFER_SECONDS, acceptedAt,
+                    etaSeconds + CREW_TURNOUT_BUFFER_SECONDS, distanceKm, distanceKm,
                     trafficRoute.trafficSource(), trafficRoute.trafficDelaySeconds(),
                     trafficRoute.noTrafficDurationSeconds(), trafficRoute.trafficLevel(),
                     objectMapper.writeValueAsString(trafficRoute.trafficSegments()), acceptedAt,
@@ -907,10 +908,12 @@ public class DispatchService {
         }
         Timestamp now = Timestamp.from(Instant.now());
         Boolean releaseRoute = transactionTemplate.execute(transactionStatus -> {
-            HospitalRequestState request = jdbcTemplate.query("SELECT workflow_status, ambulance_id, origin_junction_id " +
+            HospitalCompletionState request = jdbcTemplate.query("SELECT workflow_status, ambulance_id, dest_facility_id, " +
+                            "hospital_lat, hospital_lng " +
                             "FROM dispatch_requests WHERE id = ? ORDER BY id FOR UPDATE",
-                    rs -> rs.next() ? new HospitalRequestState(rs.getString("workflow_status"),
-                            nullableInt(rs, "ambulance_id"), rs.getInt("origin_junction_id")) : null, requestId);
+                    rs -> rs.next() ? new HospitalCompletionState(rs.getString("workflow_status"),
+                            nullableInt(rs, "ambulance_id"), nullableInt(rs, "dest_facility_id"),
+                            nullableDouble(rs, "hospital_lat"), nullableDouble(rs, "hospital_lng")) : null, requestId);
             if (request == null) {
                 throw new IllegalArgumentException("Dispatch request " + requestId + " was not found");
             }
@@ -919,34 +922,39 @@ public class DispatchService {
                     throw new IllegalStateException("The ambulance is changing state; try again");
                 }
                 BoardingRoute boarding = jdbcTemplate.query(
-                        "SELECT route_coords_json, hospital_lat, hospital_lng, patient_lat, patient_lng, " +
-                                "hospital_distance_km, hospital_eta_seconds FROM dispatch_requests WHERE id = ?",
-                        rs -> rs.next() ? new BoardingRoute(rs.getString("route_coords_json"),
-                                rs.getDouble("hospital_lat"), rs.getDouble("hospital_lng"),
-                                rs.getDouble("patient_lat"), rs.getDouble("patient_lng"),
-                                rs.getDouble("hospital_distance_km"), rs.getInt("hospital_eta_seconds")) : null,
+                        "SELECT hospital_lat, hospital_lng, patient_lat, patient_lng " +
+                                "FROM dispatch_requests WHERE id = ?",
+                        rs -> rs.next() ? new BoardingRoute(rs.getDouble("hospital_lat"), rs.getDouble("hospital_lng"),
+                                rs.getDouble("patient_lat"), rs.getDouble("patient_lng")) : null,
                         requestId);
                 if (boarding == null) throw new IllegalStateException("The destination route is unavailable");
-                List<double[]> homebound = hospitalRouteFromJson(boarding.routeJson(), boarding.hospitalLat(),
-                        boarding.hospitalLng(), boarding.patientLat(), boarding.patientLng());
-                java.util.Collections.reverse(homebound);
-                int etaSeconds = Math.max(300, boarding.etaSeconds());
+                TrafficRoute homeboundRoute = trafficRoutingService.route(boarding.patientLat(), boarding.patientLng(),
+                        boarding.hospitalLat(), boarding.hospitalLng());
+                List<double[]> homebound = databaseRouteCoordinates(homeboundRoute);
+                double homeboundDistanceKm = Math.max(0.01, homeboundRoute.distanceMeters() / 1000.0);
+                int etaSeconds = Math.max(1, homeboundRoute.liveDurationSeconds());
                 int updated = jdbcTemplate.update(
                         "UPDATE dispatch_requests SET workflow_status = 'EN_ROUTE_TO_HOSPITAL', " +
-                                "status = 'EN_ROUTE_TO_HOSPITAL', boarded_at = ?, dispatched_at = ?, " +
-                                "initial_eta_seconds = ?, remaining_eta_seconds = ?, " +
+                                "status = 'EN_ROUTE_TO_HOSPITAL', boarded_at = ?, dispatched_at = COALESCE(dispatched_at, ?), " +
+                                "initial_eta_seconds = ?, remaining_eta_seconds = ?, hospital_eta_seconds = ?, " +
                                 "estimated_arrival_at = DATE_ADD(?, INTERVAL ? SECOND), distance_km = ?, " +
-                                "remaining_distance_km = ?, route_coords_json = ?, route_progress = 0, " +
+                                "hospital_distance_km = ?, remaining_distance_km = ?, route_coords_json = ?, route_progress = 0, " +
                                 "ambulance_lat = patient_lat, ambulance_lng = patient_lng, " +
-                                "traffic_segments_json = NULL WHERE id = ? AND workflow_status = 'ARRIVED'",
-                        now, now, etaSeconds, etaSeconds, now, etaSeconds,
-                        Math.max(2.0, boarding.distanceKm()), Math.max(2.0, boarding.distanceKm()),
-                        objectMapper.writeValueAsString(homebound), requestId);
+                                "traffic_source = ?, traffic_delay_seconds = ?, no_traffic_eta_seconds = ?, " +
+                                "traffic_level = ?, traffic_segments_json = ?, last_traffic_refresh_at = ? " +
+                                "WHERE id = ? AND workflow_status = 'ARRIVED'",
+                        now, now, etaSeconds, etaSeconds, etaSeconds, now, etaSeconds,
+                        homeboundDistanceKm, homeboundDistanceKm, homeboundDistanceKm,
+                        objectMapper.writeValueAsString(homebound), homeboundRoute.trafficSource(),
+                        homeboundRoute.trafficDelaySeconds(), homeboundRoute.noTrafficDurationSeconds(),
+                        homeboundRoute.trafficLevel(), objectMapper.writeValueAsString(homeboundRoute.trafficSegments()),
+                        now, requestId);
                 if (updated != 1) throw new IllegalStateException("The dispatch changed before boarding was confirmed");
                 jdbcTemplate.update("UPDATE fleet_units SET status = 'EN_ROUTE_DEST' WHERE id = ?", request.ambulanceId());
                 return false;
             }
-            if (!("COMPLETED".equals(nextStatus) && "ARRIVED".equals(request.workflowStatus())
+            if (!("COMPLETED".equals(nextStatus) && "HOSPITAL_ARRIVED".equals(request.workflowStatus())
+                    || "COMPLETED".equals(nextStatus) && "ARRIVED".equals(request.workflowStatus())
                     || "COMPLETED".equals(nextStatus) && "EN_ROUTE_TO_HOSPITAL".equals(request.workflowStatus()))) {
                 throw new IllegalStateException("Dispatch status cannot advance from "
                         + request.workflowStatus() + " to " + nextStatus);
@@ -962,11 +970,17 @@ public class DispatchService {
                 throw new IllegalStateException("The dispatch changed before its status could be updated");
             }
             if (request.ambulanceId() != null) {
+                Integer hospitalJunctionId = request.destFacilityId() == null ? null : jdbcTemplate.query(
+                        "SELECT junction_id FROM facilities WHERE id = ?",
+                        resultSet -> resultSet.next() ? nullableInt(resultSet, "junction_id") : null,
+                        request.destFacilityId());
+                if (hospitalJunctionId == null && request.hospitalLat() != null && request.hospitalLng() != null) {
+                    hospitalJunctionId = nearestJunctionId(request.hospitalLat(), request.hospitalLng());
+                }
                 jdbcTemplate.update(
-                        "UPDATE fleet_units SET status = 'IDLE', current_junction_id = COALESCE(" +
-                                "(SELECT junction_id FROM facilities WHERE id = (SELECT dest_facility_id " +
-                                "FROM dispatch_requests WHERE id = ?)), current_junction_id) WHERE id = ?",
-                        requestId, request.ambulanceId());
+                        "UPDATE fleet_units SET status = 'IDLE', current_junction_id = COALESCE(?, current_junction_id) " +
+                                "WHERE id = ?",
+                        hospitalJunctionId, request.ambulanceId());
             }
             if ("COMPLETED".equals(nextStatus)) {
                 jdbcTemplate.update(
@@ -984,6 +998,17 @@ public class DispatchService {
         if (Boolean.TRUE.equals(releaseRoute)) {
             releaseActiveEdgesForRequest(requestId);
         }
+    }
+
+    private Integer nearestJunctionId(double lat, double lng) {
+        List<double[]> junctions = jdbcTemplate.query(
+                "SELECT id, lat, lng FROM junctions",
+                (resultSet, rowNumber) -> new double[]{resultSet.getInt("id"),
+                        resultSet.getDouble("lat"), resultSet.getDouble("lng")});
+        return junctions.stream()
+                .min(Comparator.comparingDouble(point -> distanceKm(lat, lng, point[1], point[2])))
+                .map(point -> (int) point[0])
+                .orElse(null);
     }
 
     public void updateHospitalPaymentStatus(long requestId, String paymentStatus) {
@@ -1115,7 +1140,7 @@ public class DispatchService {
         Long requestId = jdbcTemplate.query(
                 "SELECT id FROM dispatch_requests WHERE (patient_user_id = ? OR patient_contact_phone = ?) " +
                         "AND workflow_status IN ('REQUESTED', 'ESCALATED', 'ACCEPTED', 'DISPATCHED', 'ARRIVING', " +
-                        "'ARRIVED', 'EN_ROUTE_TO_HOSPITAL') ORDER BY id DESC LIMIT 1",
+                        "'ARRIVED', 'EN_ROUTE_TO_HOSPITAL', 'HOSPITAL_ARRIVED') ORDER BY id DESC LIMIT 1",
                 resultSet -> resultSet.next() ? resultSet.getLong(1) : null,
                 userId, phone);
         return requestId == null ? null : findOutcomeForRequest(requestId);
@@ -3021,14 +3046,12 @@ public class DispatchService {
     private record HospitalRequestState(String workflowStatus, Integer ambulanceId, int originJunctionId) {
     }
 
-    private record BoardingRoute(
-            String routeJson,
-            double hospitalLat,
-            double hospitalLng,
-            double patientLat,
-            double patientLng,
-            double distanceKm,
-            int etaSeconds) {
+    private record HospitalCompletionState(
+            String workflowStatus, Integer ambulanceId, Integer destFacilityId,
+            Double hospitalLat, Double hospitalLng) {
+    }
+
+    private record BoardingRoute(double hospitalLat, double hospitalLng, double patientLat, double patientLng) {
     }
 
     private record PatientDetailsOwner(Long patientUserId, String guestSessionId, String workflowStatus) {

@@ -256,7 +256,7 @@ public class SimulationService {
                         "dr.origin_junction_id, " +
                         "dr.dest_facility_id, dr.created_at, dr.assigned_at, dr.pickup_at, dr.completed_at, " +
                         "dr.requested_at, dr.last_escalated_at, dr.accepted_at, dr.dispatched_at, " +
-                    "dr.arriving_at, dr.arrived_at, dr.boarded_at, dr.cancel_reason, dr.cancelled_at, " +
+                    "dr.arriving_at, dr.arrived_at, dr.boarded_at, dr.hospital_arrived_at, dr.cancel_reason, dr.cancelled_at, " +
                         "dr.hospital_id, dr.hospital_name, dr.hospital_phone, dr.hospital_place_id, " +
                         "dr.hospital_source, dr.hospital_lat, dr.hospital_lng, dr.hospital_distance_km, " +
                         "dr.hospital_eta_seconds, dr.payment_status, dr.demo_fare_base_inr, " +
@@ -303,6 +303,7 @@ public class SimulationService {
                     payload.put("arrivingAt", timestampString(resultSet, "arriving_at"));
                     payload.put("arrivedAt", timestampString(resultSet, "arrived_at"));
                     payload.put("boardedAt", timestampString(resultSet, "boarded_at"));
+                    payload.put("hospitalArrivedAt", timestampString(resultSet, "hospital_arrived_at"));
                     payload.put("cancelReason", resultSet.getString("cancel_reason"));
                     payload.put("cancelledAt", timestampString(resultSet, "cancelled_at"));
                     payload.put("hospitalId", nullableInteger(resultSet, "hospital_id"));
@@ -375,7 +376,7 @@ public class SimulationService {
 
     public List<Map<String, Object>> getHospitalDeskRequests(Integer hospitalId) {
         String sql = "SELECT id FROM dispatch_requests WHERE workflow_status IN " +
-                "('REQUESTED', 'ESCALATED', 'ACCEPTED', 'DISPATCHED', 'ARRIVING', 'ARRIVED') " +
+                "('REQUESTED', 'ESCALATED', 'ACCEPTED', 'DISPATCHED', 'ARRIVING', 'ARRIVED', 'EN_ROUTE_TO_HOSPITAL', 'HOSPITAL_ARRIVED') " +
                 "OR (workflow_status = 'COMPLETED' AND completed_at >= " +
                 "DATE_SUB(UTC_TIMESTAMP(3), INTERVAL 1 DAY)) ";
         List<Long> requestIds;
@@ -383,17 +384,17 @@ public class SimulationService {
             requestIds = jdbcTemplate.query(
                     sql + "ORDER BY CASE workflow_status WHEN 'REQUESTED' THEN 0 WHEN 'ESCALATED' THEN 1 " +
                             "WHEN 'ACCEPTED' THEN 2 WHEN 'DISPATCHED' THEN 3 WHEN 'ARRIVING' THEN 4 WHEN 'ARRIVED' THEN 5 " +
-                            "ELSE 5 END, requested_at, id LIMIT 100",
+                            "WHEN 'EN_ROUTE_TO_HOSPITAL' THEN 6 WHEN 'HOSPITAL_ARRIVED' THEN 7 ELSE 8 END, requested_at, id LIMIT 100",
                     (resultSet, rowNumber) -> resultSet.getLong("id"));
         } else {
             requestIds = jdbcTemplate.query(
                     "SELECT id FROM dispatch_requests WHERE hospital_id = ? AND " +
-                            "(workflow_status IN ('REQUESTED', 'ESCALATED', 'ACCEPTED', 'DISPATCHED', 'ARRIVING', 'ARRIVED') " +
+                            "(workflow_status IN ('REQUESTED', 'ESCALATED', 'ACCEPTED', 'DISPATCHED', 'ARRIVING', 'ARRIVED', 'EN_ROUTE_TO_HOSPITAL', 'HOSPITAL_ARRIVED') " +
                             "OR (workflow_status = 'COMPLETED' AND completed_at >= " +
                             "DATE_SUB(UTC_TIMESTAMP(3), INTERVAL 1 DAY))) " +
                             "ORDER BY CASE workflow_status WHEN 'REQUESTED' THEN 0 WHEN 'ESCALATED' THEN 1 " +
                             "WHEN 'ACCEPTED' THEN 2 WHEN 'DISPATCHED' THEN 3 WHEN 'ARRIVING' THEN 4 WHEN 'ARRIVED' THEN 5 " +
-                            "ELSE 5 END, requested_at, id LIMIT 100",
+                            "WHEN 'EN_ROUTE_TO_HOSPITAL' THEN 6 WHEN 'HOSPITAL_ARRIVED' THEN 7 ELSE 8 END, requested_at, id LIMIT 100",
                     (resultSet, rowNumber) -> resultSet.getLong("id"), hospitalId);
         }
         return requestIds.stream().map(this::getTrackPayload).toList();
@@ -597,11 +598,11 @@ public class SimulationService {
                     ? dispatch.initialEtaSeconds() : appProperties.getDemoDriveDurationSeconds();
             double speedMultiplier = dispatch.simSpeedMultiplier() > 0
                     ? dispatch.simSpeedMultiplier() : 1.0;
-            double mobilizationSeconds = 30.0 / speedMultiplier;
+            double mobilizationSeconds = 60.0;
             if (dispatch.dispatchedAt() == null && elapsedSeconds < mobilizationSeconds) continue;
             double travelElapsedSeconds = dispatch.dispatchedAt() == null
                     ? 0.0 : elapsedSeconds;
-            double progress = simulatedProgress(Math.max(300.0, durationSeconds),
+            double progress = simulatedProgress(Math.max(1.0, durationSeconds),
                     travelElapsedSeconds, speedMultiplier);
             double distanceKm = dispatch.distanceKm() == null ? 0.0 : dispatch.distanceKm();
             double fallbackSpeedKmh = durationSeconds > 0
@@ -612,15 +613,14 @@ public class SimulationService {
             boolean legTwo = "EN_ROUTE_TO_HOSPITAL".equals(dispatch.workflowStatus());
             double targetLat = legTwo ? dispatch.hospitalLat() : dispatch.patientLat();
             double targetLng = legTwo ? dispatch.hospitalLng() : dispatch.patientLng();
-            boolean minimumTransitElapsed = travelElapsedSeconds * speedMultiplier >= 300.0;
-            boolean atTarget = progress >= 1.0 || minimumTransitElapsed && withinArrivalGeofence(
+            boolean atTarget = progress >= 1.0 || withinArrivalGeofence(
                     position[1], position[0], targetLat, targetLng, appProperties.getArrivalGeofenceMeters());
             if (atTarget) position = new double[]{targetLng, targetLat};
             int remainingSeconds = atTarget ? 0
-                    : (int) Math.ceil(Math.max(0, durationSeconds * (1.0 - progress) / speedMultiplier));
+                    : (int) Math.ceil(Math.max(0, durationSeconds * (1.0 - progress)));
             double remainingKm = atTarget ? 0.0 : Math.max(0.0, distanceKm * (1.0 - progress));
             double[] markerPosition = position;
-            String nextStatus = atTarget ? (legTwo ? "COMPLETED" : "ARRIVED")
+            String nextStatus = atTarget ? (legTwo ? "HOSPITAL_ARRIVED" : "ARRIVED")
                     : legTwo ? "EN_ROUTE_TO_HOSPITAL"
                     : progress >= 0.75 || "ARRIVING".equals(dispatch.workflowStatus()) ? "ARRIVING" : "DISPATCHED";
             Timestamp estimatedArrival = Timestamp.from(now.plusSeconds(remainingSeconds));
@@ -656,28 +656,16 @@ public class SimulationService {
                                 "ELSE arriving_at END, arrived_at = CASE WHEN ? = 'ARRIVED' " +
                                 "THEN COALESCE(arrived_at, ?) ELSE arrived_at END, " +
                                 "completed_at = CASE WHEN ? = 'COMPLETED' THEN COALESCE(completed_at, ?) ELSE completed_at END, " +
-                                "status = CASE WHEN ? = 'ARRIVED' THEN 'ARRIVED' WHEN ? = 'COMPLETED' THEN 'COMPLETED' ELSE status END, " +
+                                "hospital_arrived_at = CASE WHEN ? = 'HOSPITAL_ARRIVED' THEN COALESCE(hospital_arrived_at, ?) ELSE hospital_arrived_at END, " +
+                                "status = CASE WHEN ? = 'ARRIVED' THEN 'ARRIVED' WHEN ? = 'HOSPITAL_ARRIVED' THEN 'HOSPITAL_ARRIVED' " +
+                                "WHEN ? = 'COMPLETED' THEN 'COMPLETED' ELSE status END, " +
                                 "route_progress = ?, remaining_eta_seconds = ?, estimated_arrival_at = ?, " +
                                 "remaining_distance_km = ?, ambulance_lat = ?, ambulance_lng = ? " +
                                 "WHERE id = ? AND workflow_status IN ('ACCEPTED', 'DISPATCHED', 'ARRIVING', 'EN_ROUTE_TO_HOSPITAL')",
                         nextStatus, Timestamp.from(now), nextStatus, Timestamp.from(now), nextStatus, Timestamp.from(now),
-                        nextStatus, Timestamp.from(now), nextStatus, nextStatus, progress, remainingSeconds, estimatedArrival, remainingKm,
+                        nextStatus, Timestamp.from(now), nextStatus, Timestamp.from(now), nextStatus, nextStatus, nextStatus,
+                        progress, remainingSeconds, estimatedArrival, remainingKm,
                         markerPosition[1], markerPosition[0], dispatch.requestId());
-                if (changed == 1 && "COMPLETED".equals(nextStatus) && locked.ambulanceId() != null) {
-                    jdbcTemplate.update(
-                            "UPDATE fleet_units SET status = 'IDLE', current_junction_id = " +
-                                    "COALESCE((SELECT junction_id FROM facilities WHERE id = ?), current_junction_id) " +
-                                    "WHERE id = ?",
-                            locked.destFacilityId(), locked.ambulanceId());
-                    jdbcTemplate.update(
-                            "UPDATE dispatch_requests SET payment_status = COALESCE(payment_status, 'PENDING'), " +
-                                    "demo_fare_base_inr = COALESCE(demo_fare_base_inr, ?), " +
-                                    "demo_fare_per_km_inr = COALESCE(demo_fare_per_km_inr, ?), " +
-                                    "demo_fare_total_inr = COALESCE(demo_fare_total_inr, ROUND(? + COALESCE(distance_km, 0) * ?)) " +
-                                    "WHERE id = ?",
-                            appProperties.getDemoFareBaseInr(), appProperties.getDemoFarePerKmInr(),
-                            appProperties.getDemoFareBaseInr(), appProperties.getDemoFarePerKmInr(), dispatch.requestId());
-                }
                 return changed;
             });
             if (updated != 1) {
@@ -1302,26 +1290,24 @@ public class SimulationService {
             double fallbackSpeedKmh) {
         if (route.size() < 2) return route.isEmpty() ? new double[]{0, 0} : route.getFirst().clone();
         double safeFallbackSpeed = segments.isEmpty() || fallbackSpeedKmh <= 0
-                ? 34.0 : Math.min(40.0, Math.max(8.0, fallbackSpeedKmh));
+                ? 45.0 : Math.min(55.0, Math.max(20.0, fallbackSpeedKmh));
         double[] edgeWeights = new double[route.size() - 1];
         double[] edgeDistances = new double[edgeWeights.length];
-        double routeDistanceKm = 0.0;
         for (int edge = 0; edge < edgeWeights.length; edge++) {
             edgeDistances[edge] = segmentDistanceKm(route.get(edge), route.get(edge + 1));
-            routeDistanceKm += edgeDistances[edge];
         }
         double totalWeight = 0.0;
-        double traveledKm = 0.0;
         for (int edge = 0; edge < edgeWeights.length; edge++) {
             double speed = safeFallbackSpeed;
             for (TrafficRoute.TrafficSegment segment : segments) {
                 if (edge >= segment.startIdx() && edge < segment.endIdx()) {
                     speed = segment.speedKmh() > 0
-                            ? Math.min(55.0, Math.max(8.0, segment.speedKmh()))
+                            ? Math.min(55.0, Math.max(20.0, segment.speedKmh()))
                             : switch (segment.category() == null ? "" : segment.category().toUpperCase()) {
-                                case "SEVERE", "HEAVY" -> 10.0;
-                                case "MODERATE" -> 19.0;
-                                default -> 35.0;
+                                case "SEVERE" -> 22.0;
+                                case "HEAVY" -> 27.0;
+                                case "MODERATE" -> 35.0;
+                                default -> 45.0;
                             };
                     break;
                 }
@@ -1332,21 +1318,12 @@ public class SimulationService {
                 double turnDegrees = Math.abs(bearingDelta(
                         route.get(edge - 1), route.get(edge), route.get(edge + 1)));
                 if (turnDegrees > 35.0) {
-                    speed = Math.min(speed, 12.0);
                     turnFactor = 1.0 + Math.min(0.55, turnDegrees / 180.0);
                 }
             }
-            // Extra travel time models a gentle pull-away and slowing for junctions.
-            boolean pullingAway = traveledKm < 0.10;
-            boolean approachingArrival = routeDistanceKm - traveledKm <= 0.06;
-            if (pullingAway) speed = Math.min(speed, 22.0);
-            if (approachingArrival) speed = Math.min(speed, 10.0);
-            double departureFactor = pullingAway ? 1.35 : 1.0;
-            double arrivalFactor = approachingArrival ? 1.75 : 1.0;
             double junctionPauseHours = turnFactor > 1.0 ? 4.0 / 3600.0 : 0.0;
-            edgeWeights[edge] = edgeKm / speed * turnFactor * departureFactor * arrivalFactor + junctionPauseHours;
+            edgeWeights[edge] = edgeKm / speed * turnFactor + junctionPauseHours;
             totalWeight += edgeWeights[edge];
-            traveledKm += edgeKm;
         }
         if (totalWeight <= 0) return interpolateRoute(route, progress);
         double targetWeight = totalWeight * Math.max(0.0, Math.min(1.0, progress));

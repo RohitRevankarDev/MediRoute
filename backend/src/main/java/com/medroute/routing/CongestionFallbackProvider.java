@@ -81,10 +81,10 @@ public class CongestionFallbackProvider {
                 || localTime.isBefore(LocalTime.of(6, 30));
         boolean daytime = !localTime.isBefore(LocalTime.of(11, 30))
                 && localTime.isBefore(LocalTime.of(17, 30));
-        if (weekdayRush) return metro ? 15.0 : 25.0;
-        if (night) return metro ? 37.0 : 39.0;
-        if (daytime) return metro ? 21.0 : 36.0;
-        return metro ? 29.0 : 33.0;
+        if (weekdayRush) return metro ? 24.0 : 31.0;
+        if (night) return metro ? 48.0 : 50.0;
+        if (daytime) return metro ? 34.0 : 42.0;
+        return metro ? 36.0 : 40.0;
     }
 
     static boolean isMetroArea(double lat, double lng) {

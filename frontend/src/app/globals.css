@@ -3574,6 +3574,19 @@ select:focus-visible {
 .tracking-detail-person strong { color: #2d4137; font-size: 11px; }
 .tracking-detail-person small, .tracking-detail-nurse { color: #829087; font-size: 10px; }
 .tracking-detail-nurse { margin: 0 0 9px !important; }
+.tracking-detail-call-row { display: grid; min-width: 0; grid-template-columns: minmax(0, 1fr) auto; gap: 7px; }
+.tracking-detail-call-row .tracking-call-primary { min-width: 0; }
+.tracking-call-secondary { display: inline-flex; min-height: 42px; align-items: center; justify-content: center; gap: 6px; padding: 0 10px; color: #17684d; background: #eff8f2; border: 1px solid #d5e8dc; border-radius: 11px; font-size: 11px; font-weight: 740; }
+.tracking-simulate-helper { display: block; margin-top: -4px; color: #78867f; font-size: 10px; text-align: center; }
+.tracking-hospital-arrived-note { display: grid; gap: 4px; padding: 11px; background: #eff8f2; border: 1px solid #d7e9dd; border-radius: 11px; }
+.tracking-hospital-arrived-note strong { color: #246147; font-size: 11px; }
+.tracking-hospital-arrived-note small { color: #718177; font-size: 10px; }
+.tracking-completion-badge { display: inline-flex; width: fit-content; margin: 9px 0; padding: 6px 9px; color: #17684d; background: #eff8f2; border-radius: 999px; font-size: 10px; font-weight: 760; }
+.tracking-completion-facts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin: 4px 0 13px; }
+.tracking-completion-facts > div { display: grid; min-width: 0; gap: 3px; }
+.tracking-completion-facts small { color: #87938d; font-size: 9px; }
+.tracking-completion-facts strong { min-width: 0; color: #2d4238; font-size: 10px; overflow-wrap: anywhere; }
+.tracking-past-trips-link { display: block; margin-top: 10px; color: #17684d; font-size: 11px; font-weight: 720; text-align: center; text-decoration: underline; text-underline-offset: 3px; }
 .tracking-call-primary { display: flex; width: 100%; min-height: 42px; align-items: center; justify-content: center; gap: 8px; color: #fff; background: #10805b; border: 0; border-radius: 11px; font-size: 12px; font-weight: 760; }
 .tracking-contact-row { display: grid; min-width: 0; gap: 4px; margin-bottom: 10px; color: #738078; font-size: 10px; }
 .tracking-contact-row strong { color: #32493d; overflow-wrap: anywhere; }

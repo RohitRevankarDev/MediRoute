@@ -359,6 +359,7 @@ export interface TrackPayload {
   arrivingAt: string | null;
   arrivedAt: string | null;
   boardedAt?: string | null;
+  hospitalArrivedAt?: string | null;
   cancelReason?: string | null;
   cancelledAt?: string | null;
   hospitalId: number | null;

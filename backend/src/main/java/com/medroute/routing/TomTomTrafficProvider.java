@@ -171,9 +171,9 @@ public class TomTomTrafficProvider {
     static String trafficLevel(int delaySeconds, int noTrafficSeconds) {
         if (delaySeconds <= 0 || noTrafficSeconds <= 0) return "LOW";
         double ratio = (double) delaySeconds / noTrafficSeconds;
-        if (ratio >= 1.2) return "SEVERE";
-        if (ratio >= 0.6) return "HEAVY";
-        if (ratio >= 0.2) return "MODERATE";
+        if (ratio >= 1.25) return "SEVERE";
+        if (ratio >= 0.5) return "HEAVY";
+        if (ratio >= 0.15) return "MODERATE";
         return "LOW";
     }
 
@@ -181,7 +181,8 @@ public class TomTomTrafficProvider {
         if (category == null) return "LOW";
         return switch (category.toUpperCase(Locale.ROOT)) {
             case "JAM", "SEVERE" -> "SEVERE";
-            case "HEAVY", "MODERATE", "QUEUED" -> "HEAVY";
+            case "HEAVY", "QUEUED" -> "HEAVY";
+            case "MODERATE" -> "MODERATE";
             case "SLOW", "MILD" -> "MODERATE";
             default -> "LOW";
         };

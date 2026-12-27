@@ -3,6 +3,7 @@ package com.medroute.routing;
 import org.springframework.stereotype.Service;
 
 import java.util.Map;
+import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -36,7 +37,8 @@ public class TrafficRoutingService {
         TrafficRoute route = cache.compute(key, (ignored, current) -> {
             long computeTime = System.currentTimeMillis();
             if (current != null && current.expiresAtMillis() > computeTime) return current;
-            TrafficRoute result = calculate(originLat, originLng, destinationLat, destinationLng);
+            TrafficRoute result = normalizeAmbulanceSpeed(
+                    calculate(originLat, originLng, destinationLat, destinationLng));
             return new CacheEntry(result, computeTime + CACHE_TTL_MILLIS);
         }).route();
         if (cache.size() > MAX_CACHE_SIZE) {
@@ -88,6 +90,47 @@ public class TrafficRoutingService {
             }
         }
         return fallbackProvider.route(originLat, originLng, destinationLat, destinationLng);
+    }
+
+    private static TrafficRoute normalizeAmbulanceSpeed(TrafficRoute route) {
+        double distanceKm = route.distanceMeters() / 1000.0;
+        if (distanceKm <= 0.0) return route;
+        int noTrafficSeconds = Math.max(1, (int) Math.ceil(distanceKm / 45.0 * 3600.0));
+        double trafficRatio = route.noTrafficDurationSeconds() > 0
+                ? 1.0 + Math.max(0, route.trafficDelaySeconds()) / (double) route.noTrafficDurationSeconds()
+                : route.liveDurationSeconds() / (double) noTrafficSeconds;
+        double rawSpeed = 45.0 / Math.max(1.0, trafficRatio);
+        double speedKmh = trafficRatio <= 1.15 ? clamp(rawSpeed, 40.0, 50.0)
+                : trafficRatio <= 1.5 ? clamp(rawSpeed, 30.0, 40.0)
+                : trafficRatio <= 2.25 ? clamp(rawSpeed, 20.0, 30.0)
+                : clamp(rawSpeed, 20.0, 25.0);
+        int liveSeconds = Math.max(1, (int) Math.ceil(distanceKm / speedKmh * 3600.0));
+        int delaySeconds = Math.max(0, liveSeconds - noTrafficSeconds);
+        String trafficLevel = TomTomTrafficProvider.trafficLevel(delaySeconds, noTrafficSeconds);
+        List<TrafficRoute.TrafficSegment> segments = route.trafficSegments().stream()
+                .map(segment -> new TrafficRoute.TrafficSegment(
+                        segment.startIdx(), segment.endIdx(), segment.category(), segment.magnitude(),
+                        segment.speedKmh() > 0.0 ? segmentSpeed(segment, speedKmh) : speedKmh,
+                        segment.delaySeconds()))
+                .toList();
+        return new TrafficRoute(route.routeCoords(), route.distanceMeters(), liveSeconds,
+                noTrafficSeconds, route.historicDurationSeconds(), delaySeconds, trafficLevel,
+                route.trafficSource(), segments);
+    }
+
+    private static double segmentSpeed(TrafficRoute.TrafficSegment segment, double fallback) {
+        String category = segment.category() == null ? "" : segment.category().toUpperCase();
+        return switch (category) {
+            case "SEVERE" -> clamp(segment.speedKmh(), 20.0, 25.0);
+            case "HEAVY" -> clamp(segment.speedKmh(), 20.0, 30.0);
+            case "MODERATE" -> clamp(segment.speedKmh(), 30.0, 40.0);
+            case "LOW" -> clamp(segment.speedKmh(), 40.0, 55.0);
+            default -> fallback;
+        };
+    }
+
+    private static double clamp(double value, double min, double max) {
+        return Math.max(min, Math.min(max, value));
     }
 
     private static long grid(double coordinate) {

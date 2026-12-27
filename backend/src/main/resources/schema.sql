@@ -145,6 +145,7 @@ CREATE TABLE IF NOT EXISTS dispatch_requests (
     dispatched_at DATETIME(3) NULL,
     arriving_at DATETIME(3) NULL,
     arrived_at DATETIME(3) NULL,
+    hospital_arrived_at DATETIME(3) NULL,
     hospital_id INT NULL,
     hospital_name VARCHAR(180) NULL,
     hospital_phone VARCHAR(40) NULL,

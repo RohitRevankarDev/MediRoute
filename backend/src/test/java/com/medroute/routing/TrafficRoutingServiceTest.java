@@ -116,7 +116,7 @@ class TrafficRoutingServiceTest {
     }
 
     @Test
-    void bengaluruPeakFallbackProducesCongestedRatherThanOpenRoadEta() {
+    void bengaluruPeakFallbackUsesHeavyTrafficAmbulanceSpeedBand() {
         RoadGeometryProvider geometry = (originLat, originLng, destinationLat, destinationLng) ->
                 new RoadGeometryProvider.RoadGeometry(4200, List.of(
                         List.of(12.9716, 77.5946), List.of(12.9800, 77.6000)));
@@ -127,10 +127,66 @@ class TrafficRoutingServiceTest {
         TrafficRoute route = fallback.route(12.9716, 77.5946, 12.9800, 77.6000);
         double minutes = route.liveDurationSeconds() / 60.0;
 
-        assertTrue(minutes >= 13 && minutes <= 22, "peak Bengaluru ETA was " + minutes + " minutes");
+        assertTrue(minutes >= 10 && minutes <= 11, "peak Bengaluru ETA was " + minutes + " minutes");
         assertEquals("ESTIMATED_IST_PROFILE", route.trafficSource());
         assertTrue(route.trafficDelaySeconds() > 0);
-        assertEquals(3, route.trafficSegments().getFirst().magnitude());
+        assertEquals(2, route.trafficSegments().getFirst().magnitude());
+        assertTrue(route.distanceMeters() / 1000.0 / (route.liveDurationSeconds() / 3600.0) >= 20.0);
+        assertTrue(route.distanceMeters() / 1000.0 / (route.liveDurationSeconds() / 3600.0) <= 30.0);
+    }
+
+    @Test
+    void normalizesShortClearAmbulanceRoutesWithoutFiveMinuteFloor() throws Exception {
+        TomTomTrafficProvider tomTom = mock(TomTomTrafficProvider.class);
+        CongestionFallbackProvider fallback = mock(CongestionFallbackProvider.class);
+        TrafficRoute route = new TrafficRoute(
+                List.of(List.of(15.0, 75.0), List.of(15.006, 75.0)),
+                900, 72, 72, null, 0, "LOW", "TOMTOM_LIVE", List.of());
+        when(tomTom.isConfigured()).thenReturn(true);
+        when(tomTom.route(15.0, 75.0, 15.006, 75.0)).thenReturn(route);
+
+        TrafficRoute normalized = new TrafficRoutingService(tomTom, fallback)
+                .route(15.0, 75.0, 15.006, 75.0);
+
+        assertEquals(72, normalized.liveDurationSeconds());
+        assertEquals(45.0, normalized.distanceMeters() / 1000.0
+                / (normalized.liveDurationSeconds() / 3600.0), 0.75);
+    }
+
+    @Test
+    void normalizesHeavyTrafficIntoTwentyToThirtyKmhBand() throws Exception {
+        TomTomTrafficProvider tomTom = mock(TomTomTrafficProvider.class);
+        CongestionFallbackProvider fallback = mock(CongestionFallbackProvider.class);
+        TrafficRoute route = new TrafficRoute(
+                List.of(List.of(12.97, 77.59), List.of(12.98, 77.60)),
+                4200, 1080, 340, null, 740, "SEVERE", "TOMTOM_LIVE", List.of());
+        when(tomTom.isConfigured()).thenReturn(true);
+        when(tomTom.route(12.97, 77.59, 12.98, 77.60)).thenReturn(route);
+
+        TrafficRoute normalized = new TrafficRoutingService(tomTom, fallback)
+                .route(12.97, 77.59, 12.98, 77.60);
+        double speed = normalized.distanceMeters() / 1000.0 / (normalized.liveDurationSeconds() / 3600.0);
+
+        assertTrue(speed >= 19.9 && speed <= 25.0, "normalized heavy traffic speed was " + speed);
+        assertEquals("SEVERE", normalized.trafficLevel());
+    }
+
+    @Test
+    void keepsModerateTomTomSegmentsInThirtyToFortyKmhBand() throws Exception {
+        TomTomTrafficProvider tomTom = mock(TomTomTrafficProvider.class);
+        CongestionFallbackProvider fallback = mock(CongestionFallbackProvider.class);
+        TrafficRoute route = new TrafficRoute(
+                List.of(List.of(12.97, 77.59), List.of(12.98, 77.60)),
+                1500, 150, 120, null, 30, "MODERATE", "TOMTOM_LIVE",
+                List.of(new TrafficRoute.TrafficSegment(0, 1, "MODERATE", 1, 25.0, 30)));
+        when(tomTom.isConfigured()).thenReturn(true);
+        when(tomTom.route(12.97, 77.59, 12.98, 77.60)).thenReturn(route);
+
+        TrafficRoute normalized = new TrafficRoutingService(tomTom, fallback)
+                .route(12.97, 77.59, 12.98, 77.60);
+
+        assertEquals("MODERATE", normalized.trafficSegments().getFirst().category());
+        assertEquals(30.0, normalized.trafficSegments().getFirst().speedKmh());
     }
 
     @Test

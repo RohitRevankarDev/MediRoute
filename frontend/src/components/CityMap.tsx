@@ -278,12 +278,18 @@ function trackingMarkerElement(dispatch: TrackPayload): HTMLElement {
   const marker = document.createElement("div");
   marker.className = "tracking-ambulance-map-marker";
   marker.setAttribute("aria-label", "Live ambulance position");
+  const status = dispatch.workflowStatus ?? dispatch.status;
+  if (status === "ARRIVED") {
+    marker.innerHTML = "<span class=\"tracking-map-vehicle\" aria-hidden=\"true\"><svg viewBox=\"0 0 24 24\" fill=\"none\"><path d=\"M3 7.5h11.5v10H3zM14.5 11h3.8l2.7 3v3.5h-6.5z\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linejoin=\"round\"/><circle cx=\"7\" cy=\"18\" r=\"2\" fill=\"currentColor\"/><circle cx=\"18\" cy=\"18\" r=\"2\" fill=\"currentColor\"/></svg></span><span class=\"tracking-map-pill\"><b>At pickup · Waiting for boarding</b></span>";
+    return marker;
+  }
   const eta = dispatch.remainingEtaSeconds === null
     ? "ETA updating"
     : `${Math.ceil(dispatch.remainingEtaSeconds / 60)} min`;
   const distance = dispatch.remainingDistanceKm === null ? "— km" : `${dispatch.remainingDistanceKm.toFixed(1)} km`;
-  const speed = dispatch.remainingDistanceKm !== null && (dispatch.remainingEtaSeconds ?? 0) > 0
-    ? `${Math.round(dispatch.remainingDistanceKm / (dispatch.remainingEtaSeconds! / 3600))} km/h`
+  const drivingEtaSeconds = (dispatch.initialEtaSeconds ?? 0) * Math.max(0.01, 1 - (dispatch.routeProgress ?? 0));
+  const speed = dispatch.remainingDistanceKm !== null && drivingEtaSeconds > 0
+    ? `${Math.round(dispatch.remainingDistanceKm / (drivingEtaSeconds / 3600))} km/h`
     : "— km/h";
   const traffic = dispatch.trafficLevel === "HEAVY" || dispatch.trafficLevel === "SEVERE"
     ? "Heavy traffic" : dispatch.trafficLevel === "MODERATE" ? "Moderate traffic" : "Clear traffic";
@@ -519,6 +525,29 @@ export default function CityMap({
   const [trackingSheetHeight, setTrackingSheetHeight] = useState(0);
   const trafficTilesVisibleRef = useRef(trafficTilesVisible);
   trafficTilesVisibleRef.current = trafficTilesVisible;
+
+  useEffect(() => {
+    if (mode !== "patient" || !trackingDispatch) {
+      setTrackingSheetHeight(0);
+      return;
+    }
+    const panel = document.querySelector<HTMLElement>(".patient-panel-tracking");
+    if (!panel) return;
+    const updateLayout = () => {
+      setTrackingSheetHeight(panel.getBoundingClientRect().height);
+      mapRef.current?.resize();
+    };
+    updateLayout();
+    const observer = new ResizeObserver(updateLayout);
+    observer.observe(panel);
+    window.addEventListener("resize", updateLayout);
+    window.visualViewport?.addEventListener("resize", updateLayout);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", updateLayout);
+      window.visualViewport?.removeEventListener("resize", updateLayout);
+    };
+  }, [mode, trackingDispatch?.requestId]);
 
   useEffect(() => {
     if (mode !== "patient" || !trackingDispatch) {
@@ -854,7 +883,7 @@ export default function CityMap({
     const trackingRoute = trackingDispatch?.routeCoords ?? [];
     const trackingProgress = Math.max(0, Math.min(1, trackingDispatch?.routeProgress ?? 0));
     const isTrackable = mode === "patient" &&
-      ["ACCEPTED", "DISPATCHED", "ARRIVING", "ARRIVED", "COMPLETED"].includes(trackingStatus ?? "");
+      ["ACCEPTED", "DISPATCHED", "ARRIVING", "ARRIVED", "EN_ROUTE_TO_HOSPITAL", "HOSPITAL_ARRIVED", "COMPLETED"].includes(trackingStatus ?? "");
     const traveled = isTrackable ? polylinePrefix(trackingRoute, trackingProgress) : [];
     const remaining = isTrackable ? polylineSuffix(trackingRoute, trackingProgress) : [];
     const traveledFeature = lineFeatureFromPolyline(traveled, { requestId: trackingDispatch?.requestId ?? -1 });
@@ -954,7 +983,7 @@ export default function CityMap({
     const trackingStatus = trackingDispatch?.workflowStatus ?? trackingDispatch?.status;
     const trackingRoute = trackingDispatch?.routeCoords ?? [];
     const trackedUnitId = mode === "patient" &&
-      ["ACCEPTED", "DISPATCHED", "ARRIVING", "ARRIVED", "COMPLETED"].includes(trackingStatus ?? "")
+      ["ACCEPTED", "DISPATCHED", "ARRIVING", "ARRIVED", "EN_ROUTE_TO_HOSPITAL", "HOSPITAL_ARRIVED", "COMPLETED"].includes(trackingStatus ?? "")
       ? trackingDispatch?.ambulanceId
       : null;
     const hasDynamicHospital = mode === "patient" && trackingDispatch !== null &&
@@ -1081,7 +1110,7 @@ export default function CityMap({
       const map = mapRef.current;
       const trackingStatus = trackingDispatch?.workflowStatus ?? trackingDispatch?.status;
       const trackedPatientLocation = mode === "patient" && trackingDispatch &&
-        ["ACCEPTED", "DISPATCHED", "ARRIVING", "ARRIVED", "COMPLETED"].includes(trackingStatus ?? "") &&
+        ["ACCEPTED", "DISPATCHED", "ARRIVING", "ARRIVED", "EN_ROUTE_TO_HOSPITAL", "HOSPITAL_ARRIVED", "COMPLETED"].includes(trackingStatus ?? "") &&
         trackingDispatch.patientLat !== null && trackingDispatch.patientLng !== null
         ? { lat: trackingDispatch.patientLat, lng: trackingDispatch.patientLng }
         : patientLocation;
@@ -1378,7 +1407,7 @@ export default function CityMap({
       const trackingRoute = trackingDispatch?.routeCoords ?? [];
       if (trackingMarkerRef.current && trackingRoute.length > 1 && trackingDispatch) {
         let progress = Math.max(0, Math.min(1, trackingDispatch.routeProgress ?? 0));
-        if (trackingStatus === "ARRIVED" || trackingStatus === "COMPLETED") {
+        if (trackingStatus === "ARRIVED" || trackingStatus === "HOSPITAL_ARRIVED" || trackingStatus === "COMPLETED") {
           progress = 1;
         } else if (trackingStatus === "DISPATCHED" || trackingStatus === "ARRIVING") {
           const startedAt = trackingDispatch.dispatchedAt ?? trackingDispatch.acceptedAt;

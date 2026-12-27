@@ -132,8 +132,8 @@ function PatientProfileContent() {
           )}
         </section>
 
-        <section className="profile-history">
-          <div className="profile-history-heading"><div><span className="eyebrow">YOUR RECORD</span><h2>Emergency history</h2></div><span><Clock3 size={14} /> {history.length} requests</span></div>
+        <section className="profile-history" id="past-trips">
+          <div className="profile-history-heading"><div><span className="eyebrow">YOUR RECORD</span><h2>Past Trips</h2></div><span><Clock3 size={14} /> {history.length} trips</span></div>
           {history.length === 0 ? <p className="profile-empty">{busy ? "Loading request history…" : "Your past dispatches will appear here."}</p> : (
             <div className="profile-history-list">
               {history.map((request) => (

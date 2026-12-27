@@ -170,7 +170,7 @@ function HospitalDeskContent() {
   ), [dispatches, selectedHospital]);
   const incoming = visibleDispatches.filter((dispatch) => isPending(dispatch.status));
   const active = visibleDispatches.filter((dispatch) =>
-    ["ACCEPTED", "DISPATCHED", "ARRIVING", "ARRIVED", "EN_ROUTE_TO_HOSPITAL", "COMPLETED"].includes(dispatch.status),
+    ["ACCEPTED", "DISPATCHED", "ARRIVING", "ARRIVED", "EN_ROUTE_TO_HOSPITAL", "HOSPITAL_ARRIVED", "COMPLETED"].includes(dispatch.status),
   );
   useEffect(() => {
     const newest = incoming[0];
@@ -253,12 +253,15 @@ function HospitalDeskContent() {
   };
 
   const completeRequest = async (dispatch: TrackPayload) => {
-    if (dispatch.status !== "ARRIVED" || busyRequestId !== null) return;
+    if (!["ARRIVED", "HOSPITAL_ARRIVED"].includes(dispatch.status) || busyRequestId !== null) return;
     setBusyRequestId(dispatch.requestId);
     setMessage("");
     try {
-      await api.advanceHospitalRequest(dispatch.requestId, "EN_ROUTE_TO_HOSPITAL");
-      setMessage(`Pickup confirmed for request #${dispatch.requestId}. Crew is heading to the hospital.`);
+      const nextStatus = dispatch.status === "HOSPITAL_ARRIVED" ? "COMPLETED" : "EN_ROUTE_TO_HOSPITAL";
+      await api.advanceHospitalRequest(dispatch.requestId, nextStatus);
+      setMessage(dispatch.status === "HOSPITAL_ARRIVED"
+        ? `Handover completed for request #${dispatch.requestId}.`
+        : `Pickup confirmed for request #${dispatch.requestId}. Crew is heading to the hospital.`);
       await Promise.all([refreshDispatches(), refreshState()]);
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "The dispatch status could not be updated.");
@@ -300,7 +303,7 @@ function HospitalDeskContent() {
 
   const requestCard = (dispatch: TrackPayload, isIncoming: boolean) => {
     const status = dispatch.status;
-    const etaSeconds = dispatch.remainingEtaSeconds ?? dispatch.initialEtaSeconds;
+    const etaSeconds = dispatch.status === "HOSPITAL_ARRIVED" ? null : dispatch.remainingEtaSeconds ?? dispatch.initialEtaSeconds;
     const availableUnits = isIncoming ? eligibleAmbulances(snapshot, dispatch) : [];
     const requiredClass = requiredAmbulanceClass(snapshot, dispatch);
     const hasBlsFallback = requiredClass === "ALS_AMB" &&
@@ -389,10 +392,11 @@ function HospitalDeskContent() {
               {dispatch.driverPhone === "DEMO ONLY" && <span>Demo contact · not callable</span>}
               {status === "ARRIVED" && <strong>Arrived at pickup · Confirm boarding to begin hospital trip</strong>}
               {status === "EN_ROUTE_TO_HOSPITAL" && <strong>Patient onboard · Heading to hospital</strong>}
-              {!isCompleted && status !== "ARRIVED" && <strong>En route · Auto-GPS tracking active</strong>}
-              {!isCompleted && status !== "ARRIVED" && etaSeconds !== null &&
+              {status === "HOSPITAL_ARRIVED" && <strong>At hospital ER gate · Mark handover complete</strong>}
+              {!isCompleted && status !== "ARRIVED" && status !== "HOSPITAL_ARRIVED" && <strong>En route · Auto-GPS tracking active</strong>}
+              {!isCompleted && status !== "ARRIVED" && status !== "HOSPITAL_ARRIVED" && etaSeconds !== null &&
                 <strong className="tabular-nums">Arriving in {elapsed(etaSeconds)}</strong>}
-              {!isCompleted && status !== "ARRIVED" && (
+              {!isCompleted && status !== "ARRIVED" && status !== "HOSPITAL_ARRIVED" && (
                 <label className="hospital-speed-control">
                   <span>Demo GPS playback</span>
                   <select
@@ -420,10 +424,10 @@ function HospitalDeskContent() {
                   </strong>
               )}
             </div>
-            {status === "ARRIVED" && (
+            {["ARRIVED", "HOSPITAL_ARRIVED"].includes(status) && (
               <div className="hospital-sos-actions">
                 <button type="button" className="button button-primary" disabled={busyRequestId !== null} onClick={() => void completeRequest(dispatch)}>
-                  <Check size={15} /> {busyRequestId === dispatch.requestId ? "Confirming…" : "Confirm Pickup · Heading to Hospital"}
+                  <Check size={15} /> {busyRequestId === dispatch.requestId ? "Updating…" : status === "HOSPITAL_ARRIVED" ? "Confirm Handover · Complete Trip" : "Confirm Pickup · Heading to Hospital"}
                 </button>
               </div>
             )}
