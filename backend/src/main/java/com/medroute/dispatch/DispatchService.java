@@ -770,7 +770,7 @@ public class DispatchService {
                             "last_traffic_refresh_at = ?, extended_eta_flag = ?, sim_speed_multiplier = ?, " +
                             "ambulance_lat = ?, ambulance_lng = ?, route_progress = 0, route_coords_json = ? " +
                             "WHERE id = ? AND workflow_status IN ('REQUESTED', 'ESCALATED')",
-                    acceptedAt, acceptedAt, acceptedAt, hospitalName, routing.hospitalPhone(),
+                    acceptedAt, acceptedAt, hospitalName, routing.hospitalPhone(),
                     unit.id(), unit.callSign(), ambulanceType, driverName, driverPhone, nurseName,
                     Math.max(300, etaSeconds), Math.max(330, etaSeconds + 30), acceptedAt,
                     Math.max(330, etaSeconds + 30), distanceKm, distanceKm,
