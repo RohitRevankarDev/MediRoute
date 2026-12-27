@@ -17,10 +17,7 @@ for (const fileName of workerFiles) {
   try {
     await access(source, constants.R_OK);
   } catch (error) {
-    if (fileName === workerFiles[0]) {
-      throw new Error(`MapLibre worker file was not found at ${source}`, { cause: error });
-    }
-    continue;
+    throw new Error(`Required MapLibre worker asset was not found at ${source}`, { cause: error });
   }
   await copyFile(source, destination);
 }

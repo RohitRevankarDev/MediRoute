@@ -1060,6 +1060,13 @@ public class DispatchService {
                 throw new IllegalArgumentException("Dispatch request " + requestId + " was not found");
             }
             String workflow = workflowStatus(requestId);
+            if ("CANCELLED".equals(workflow)) {
+                Integer ambulanceId = jdbcTemplate.query(
+                        "SELECT ambulance_id FROM dispatch_requests WHERE id = ?",
+                        resultSet -> resultSet.next() ? nullableInt(resultSet, "ambulance_id") : null,
+                        requestId);
+                return new CancelRequest(ambulanceId, workflow);
+            }
             if (!Set.of("REQUESTED", "ESCALATED", "DECLINED", "ACCEPTED", "DISPATCHED", "ARRIVING", "ARRIVED")
                     .contains(workflow)) {
                 throw new IllegalStateException("This emergency can no longer be cancelled");

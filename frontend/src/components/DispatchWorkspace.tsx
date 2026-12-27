@@ -124,6 +124,7 @@ export default function DispatchWorkspace({ initialMode = "patient" }: { initial
   const [demoMessage, setDemoMessage] = useState("");
   const [patientSessionId, setPatientSessionId] = useState("");
   const [patientDispatch, setPatientDispatch] = useState<TrackPayload | null>(null);
+  const patientSessionRef = useRef("");
   const [authUser, setAuthUser] = useState<UserProfile | null>(null);
   const [profileMenuOpen, setProfileMenuOpen] = useState(false);
   const nearbyController = useRef<AbortController | null>(null);
@@ -194,6 +195,7 @@ export default function DispatchWorkspace({ initialMode = "patient" }: { initial
         : `patient-${Date.now()}-${Math.random().toString(36).slice(2)}`;
       window.localStorage.setItem("medroute.patient.session", sessionId);
     }
+    patientSessionRef.current = sessionId;
     setPatientSessionId(sessionId);
     window.localStorage.setItem("medroute.guest.session", sessionId);
   }, []);
@@ -202,6 +204,7 @@ export default function DispatchWorkspace({ initialMode = "patient" }: { initial
     if (!patientSessionId) return;
     try {
       const current = await api.activeDispatch(patientSessionId);
+      if (patientSessionId !== patientSessionRef.current) return;
       if (typeof current.requestId === "number") {
         setPatientDispatch(current as TrackPayload);
         setSelectedRequestId(current.requestId);
@@ -216,7 +219,7 @@ export default function DispatchWorkspace({ initialMode = "patient" }: { initial
   useEffect(() => {
     if (!patientSessionId) return;
     void refreshPatientDispatch();
-    const timer = window.setInterval(() => void refreshPatientDispatch(), 1500);
+    const timer = window.setInterval(() => void refreshPatientDispatch(), 2500);
     return () => window.clearInterval(timer);
   }, [patientSessionId, refreshPatientDispatch]);
 
@@ -600,8 +603,9 @@ export default function DispatchWorkspace({ initialMode = "patient" }: { initial
   const cancelPatientDispatch = useCallback(async (requestId: number, reason: string) => {
     const cancelled = await api.cancelHospitalRequest(requestId, reason);
     setPatientDispatch(cancelled);
+    await refreshPatientDispatch();
     void refreshState();
-  }, [refreshState]);
+  }, [refreshPatientDispatch, refreshState]);
 
   const advancePatientDispatch = useCallback(async (status: "EN_ROUTE_TO_HOSPITAL" | "COMPLETED") => {
     if (!patientDispatch) throw new Error("The active dispatch could not be loaded.");
@@ -611,14 +615,27 @@ export default function DispatchWorkspace({ initialMode = "patient" }: { initial
   }, [patientDispatch, refreshState]);
 
   const startNewPatientSession = useCallback(() => {
+    const url = new URL(window.location.href);
+    url.searchParams.delete("activeRequestId");
+    url.searchParams.delete("requestId");
+    window.history.replaceState(window.history.state, "", `${url.pathname}${url.search}${url.hash}`);
+    for (const key of ["activeRequestId", "requestId", "medroute.activeRequestId", "medroute.patient.activeRequestId"]) {
+      window.localStorage.removeItem(key);
+      window.sessionStorage.removeItem(key);
+    }
     const sessionId = typeof crypto !== "undefined" && "randomUUID" in crypto
       ? crypto.randomUUID()
       : `patient-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    patientSessionRef.current = sessionId;
     window.localStorage.setItem("medroute.patient.session", sessionId);
     window.localStorage.setItem("medroute.guest.session", sessionId);
     setPatientSessionId(sessionId);
     setPatientDispatch(null);
     setSelectedRequestId(null);
+    setRoutePreview(null);
+    setRoutePreviewName("");
+    setRoutePreviewAlternate(null);
+    setRoutePreviewVia("");
   }, []);
 
   const createMedicineRequest = useCallback(async (

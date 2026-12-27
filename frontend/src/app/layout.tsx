@@ -1,9 +1,6 @@
 import type { Metadata, Viewport } from "next";
-import { Inter } from "next/font/google";
 import { APP_NAME, DESCRIPTION, TAGLINE } from "@/lib/brand";
 import "./globals.css";
-
-const inter = Inter({ subsets: ["latin"], display: "swap", variable: "--font-inter" });
 
 export const metadata: Metadata = {
   title: {
@@ -30,7 +27,7 @@ const DEMO_MODE = process.env.NEXT_PUBLIC_DEMO_MODE === "true";
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   return (
     <html lang="en">
-      <body className={`${inter.variable}${DEMO_MODE ? " has-demo-banner" : ""}`}>
+      <body className={DEMO_MODE ? "has-demo-banner" : undefined}>
         {DEMO_MODE && (
           <aside className="demo-sandbox-banner" role="note">
             DEMO · Simulated dispatch only. No real emergency calls are placed.

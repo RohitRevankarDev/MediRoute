@@ -179,7 +179,7 @@ export const api = {
     signInWithPhone: async (body: { fullName: string; phone: string }) => {
       const response = await request<AuthResponse>("/api/auth/phone/sign-in", {
         method: "POST", ...jsonBody(body),
-      }, REQUEST_TIMEOUT_MS, false);
+      }, 45_000, false);
       saveAuth(response);
       return response;
     },
@@ -330,7 +330,7 @@ export const api = {
       method: "POST",
       ...jsonBody(body),
       headers: { "Content-Type": "application/json", "Idempotency-Key": idempotencyKey },
-    }),
+    }, 45_000),
   track: (requestId: number | string) => {
     const guestSessionId = getGuestSessionId();
     const query = guestSessionId ? `?guestSessionId=${encodeURIComponent(guestSessionId)}` : "";

@@ -35,7 +35,7 @@ body {
 body {
   background: var(--canvas);
   color: var(--ink);
-  font-family: var(--font-inter), Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   font-size: 14px;
   text-rendering: optimizeLegibility;
 }
@@ -2644,6 +2644,21 @@ select:focus-visible {
   box-shadow: 0 8px 26px #173a2910;
 }
 
+.cancel-retry-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  color: #8e2d33;
+  background: #fff3f1;
+  border: 1px solid #efcfca;
+  border-radius: 10px;
+  font-size: 12px;
+}
+
+.cancel-retry-banner .button { flex: 0 0 auto; }
+
 .tracking-status-banner {
   display: flex;
   min-height: 34px;
@@ -2668,6 +2683,18 @@ select:focus-visible {
 .tracking-status-banner.is-arrived {
   color: #126648;
   background: #e8f7ef;
+}
+
+.tracking-status-banner.is-cancelled {
+  color: #64706b;
+  background: #f2f4f3;
+  border-color: #d9dfdc;
+}
+
+.tracking-status-banner.is-cancelled .tracking-live-dot {
+  background: #8b9690;
+  box-shadow: none;
+  animation: none;
 }
 
 .tracking-status-banner > span:nth-child(2) {

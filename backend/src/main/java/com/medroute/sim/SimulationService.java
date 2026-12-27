@@ -431,12 +431,12 @@ public class SimulationService {
         Long requestId;
         if (patientUserId != null) {
             requestId = jdbcTemplate.query(
-                    "SELECT id FROM dispatch_requests WHERE patient_user_id = ? " +
+                    "SELECT id FROM dispatch_requests WHERE patient_user_id = ? AND client_session_id = ? " +
                             "AND workflow_status IS NOT NULL AND (workflow_status <> 'CANCELLED' OR " +
                             "cancelled_at >= DATE_SUB(UTC_TIMESTAMP(3), INTERVAL 15 MINUTE)) " +
                             "ORDER BY id DESC LIMIT 1",
                     resultSet -> resultSet.next() ? resultSet.getLong("id") : null,
-                    patientUserId);
+                    patientUserId, clientSessionId);
         } else {
             requestId = jdbcTemplate.query(
                     "SELECT id FROM dispatch_requests WHERE guest_session_id = ? " +

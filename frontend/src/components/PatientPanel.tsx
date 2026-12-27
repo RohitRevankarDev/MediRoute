@@ -136,6 +136,7 @@ export default function PatientPanel({
   const [sosError, setSosError] = useState("");
   const [creatingSos, setCreatingSos] = useState(false);
   const [cancellingSos, setCancellingSos] = useState(false);
+  const [cancelError, setCancelError] = useState("");
   const [copyMessage, setCopyMessage] = useState("");
   const [now, setNow] = useState(() => Date.now());
   const [paymentBusy, setPaymentBusy] = useState(false);
@@ -438,11 +439,12 @@ export default function PatientPanel({
     if (!dispatch || cancellingSos) return;
     setCancelConfirmOpen(false);
     setCancellingSos(true);
+    setCancelError("");
     setSosError("");
     try {
       await onCancelDispatch(dispatch.requestId, cancelReason);
     } catch (error) {
-      setSosError(error instanceof Error ? error.message : "The request could not be cancelled.");
+      setCancelError(error instanceof Error ? error.message : "The request could not be cancelled.");
     } finally {
       setCancellingSos(false);
     }
@@ -585,16 +587,16 @@ export default function PatientPanel({
       }}>
         <div>
           <span className="eyebrow"><ShieldCheck size={13} /> PATIENT ASSIST</span>
-          <h1>{isTrackingFocus ? "Emergency tracking" : "Find care nearby"}</h1>
+          <h1>{isCancelled ? "Request cancelled" : isCompleted ? "Emergency complete" : isTrackingFocus ? "Emergency tracking" : "Find care nearby"}</h1>
           <p>{isTrackingFocus
             ? `${dispatch?.hospitalName ?? "Your response team"} · Live updates`
             : "Road-aware options, ranked by live dispatch ETA."}</p>
         </div>
         {isTrackingFocus
           ? <div className="tracking-sheet-actions">
-                  <button type="button" className="tracking-sheet-call" onClick={() => showDemoAction("Call Crew")}><Phone size={13} /> Call Crew</button>
+            {!isCancelled && !isCompleted && <button type="button" className="tracking-sheet-call" onClick={() => showDemoAction("Call Crew")}><Phone size={13} /> Call Crew</button>}
             {["REQUESTED", "ESCALATED", "DECLINED", "ACCEPTED", "DISPATCHED", "ARRIVING", "ARRIVED"].includes(workflowStatus) &&
-              <button type="button" className="tracking-sheet-cancel" onClick={confirmCancelDispatch}>Cancel</button>}
+              <button type="button" className="tracking-sheet-cancel" disabled={cancellingSos} onClick={confirmCancelDispatch}>{cancellingSos ? "Cancelling…" : "Cancel"}</button>}
             <button type="button" className="tracking-sheet-details" aria-expanded={trackingSheetExpanded} onClick={() => setTrackingSheetExpanded((expanded) => !expanded)}>{trackingSheetExpanded ? "Collapse" : "Details"} <ChevronDown size={13} /></button>
           </div>
           : <div className="patient-header-actions">
@@ -703,9 +705,9 @@ export default function PatientPanel({
             </>
           ) : (
             <article className="patient-tracking-card" aria-live="polite">
-              <div className={`tracking-status-banner ${hasReached ? "is-arrived" : isWaiting ? "is-waiting" : "is-live"}`}>
+              <div className={`tracking-status-banner ${isCancelled ? "is-cancelled" : isCompleted || hasReached ? "is-arrived" : isWaiting ? "is-waiting" : "is-live"}`}>
                 <span className="tracking-live-dot" />
-                <span>{isCompleted ? "After-care summary" : hasReached ? "Ambulance has arrived" : isWaiting
+                <span>{isCancelled ? "Request cancelled" : isCompleted ? "After-care summary" : hasReached ? "Ambulance has arrived" : isWaiting
                   ? workflowStatus === "DECLINED" ? "Escalating your request" : `Alerting ${dispatch.hospitalName ?? "the nearest hospital"}…`
                   : workflowStatus === "ARRIVING" ? "ARRIVING NOW" : workflowStatus}</span>
                 <small>#{dispatch.requestId}</small>
@@ -856,9 +858,15 @@ export default function PatientPanel({
                       {cancellingSos ? "Cancelling…" : "Cancel Request"}
                     </button>
                   )}
-                  {sosError && <p className="field-error" role="alert">{sosError}</p>}
                 </>
               )}
+              {sosError && <p className="field-error" role="alert">{sosError}</p>}
+              {cancelError && <div className="cancel-retry-banner" role="alert">
+                <span>{cancelError}</span>
+                <button type="button" className="button button-outline button-small" disabled={cancellingSos} onClick={() => void cancelDispatch()}>
+                  {cancellingSos ? "Cancelling…" : "Retry cancel"}
+                </button>
+              </div>}
             </article>
           )}
         </div>
@@ -1041,7 +1049,7 @@ export default function PatientPanel({
           <label>Reason<select value={cancelReason} onChange={(event) => setCancelReason(event.target.value)}>
             <option>No longer needed</option><option>Duplicate request</option><option>Wrong pickup location</option><option>Other</option>
           </select></label>
-          <div className="medroute-modal-actions"><button type="button" className="button button-outline" onClick={() => setCancelConfirmOpen(false)}>Keep request</button><button type="button" className="button button-danger" disabled={cancellingSos} onClick={() => void cancelDispatch()}>{cancellingSos ? "Cancelling…" : "Confirm cancellation"}</button></div>
+          <div className="medroute-modal-actions"><button type="button" className="button button-outline" disabled={cancellingSos} onClick={() => setCancelConfirmOpen(false)}>Keep request</button><button type="button" className="button button-danger" disabled={cancellingSos} onClick={() => void cancelDispatch()}>{cancellingSos ? "Cancelling…" : "Confirm cancellation"}</button></div>
         </section>
       </div>}
     </aside>

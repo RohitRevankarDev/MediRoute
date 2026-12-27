@@ -95,6 +95,18 @@ interface FleetAnimation {
 
 const DAY_STYLE = "https://tiles.openfreemap.org/styles/liberty";
 const NIGHT_STYLE = "https://tiles.openfreemap.org/styles/dark";
+const FALLBACK_RASTER_STYLE = {
+  version: 8 as const,
+  sources: {
+    openstreetmap: {
+      type: "raster" as const,
+      tiles: ["https://tile.openstreetmap.org/{z}/{x}/{y}.png"],
+      tileSize: 256,
+      attribution: "© OpenStreetMap contributors",
+    },
+  },
+  layers: [{ id: "openstreetmap-raster", type: "raster" as const, source: "openstreetmap" }],
+};
 let workerUrlConfigured = false;
 const EMPTY_COLLECTION: GeoCollection<Record<string, string | number | boolean | null>> = {
   type: "FeatureCollection",
@@ -311,22 +323,26 @@ function addLayers(map: MapLibreMap, trafficTilesVisible: boolean): void {
   addGeoSource("medroute-tracking-remaining");
   addGeoSource("medroute-tracking-traveled");
   const firstLabel = map.getStyle().layers?.find((layer) => layer.type === "symbol")?.id;
-  if (!map.getSource("medroute-traffic-tiles")) {
-    map.addSource("medroute-traffic-tiles", {
-      type: "raster",
-      tiles: [getTrafficTileUrlTemplate()],
-      tileSize: 256,
-      attribution: "Traffic © TomTom",
-    });
-  }
-  if (!map.getLayer("live-traffic-tiles")) {
-    map.addLayer({
-      id: "live-traffic-tiles",
-      type: "raster",
-      source: "medroute-traffic-tiles",
-      layout: { visibility: trafficTilesVisible ? "visible" : "none" },
-      paint: { "raster-opacity": 0.55 },
-    }, firstLabel);
+  try {
+    if (!map.getSource("medroute-traffic-tiles")) {
+      map.addSource("medroute-traffic-tiles", {
+        type: "raster",
+        tiles: [getTrafficTileUrlTemplate()],
+        tileSize: 256,
+        attribution: "Traffic © TomTom",
+      });
+    }
+    if (!map.getLayer("live-traffic-tiles")) {
+      map.addLayer({
+        id: "live-traffic-tiles",
+        type: "raster",
+        source: "medroute-traffic-tiles",
+        layout: { visibility: trafficTilesVisible ? "visible" : "none" },
+        paint: { "raster-opacity": 0.55 },
+      }, firstLabel);
+    }
+  } catch (error) {
+    console.error("[MapLibre] optional traffic overlay could not be added", error);
   }
 
   const addLine = (
@@ -461,6 +477,8 @@ export default function CityMap({
 }: CityMapProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<MapLibreMap | null>(null);
+  const styleInitializedRef = useRef(false);
+  const fallbackAppliedRef = useRef(false);
   const markersRef = useRef(new Map<string, Marker>());
   const unitAnimationsRef = useRef(new Map<number, FleetAnimation>());
   const trackingMarkerRef = useRef<Marker | null>(null);
@@ -543,9 +561,17 @@ export default function CityMap({
       setWorkerUrl("/maplibre/maplibre-gl-worker.mjs");
       workerUrlConfigured = true;
     }
+    styleInitializedRef.current = false;
+    fallbackAppliedRef.current = false;
     const loadWatchdog = window.setTimeout(() => {
-      setMapError("Map tiles are taking longer than expected. Check your connection and retry.");
-      setMapReady(true);
+      const currentMap = mapRef.current;
+      if (currentMap && !styleInitializedRef.current && !fallbackAppliedRef.current) {
+        fallbackAppliedRef.current = true;
+        setMapError("Primary map style timed out. Loading the OpenStreetMap fallback.");
+        currentMap.setStyle(FALLBACK_RASTER_STYLE);
+        return;
+      }
+      if (!mapReady) setMapError("Map tiles are taking longer than expected. Check your connection and retry.");
     }, 12_000);
     let map: MapLibreMap;
     try {
@@ -566,6 +592,13 @@ export default function CityMap({
     }
     mapRef.current = map;
     map.on("rotate", () => setMapBearing(map.getBearing()));
+    const resizeMap = () => map.resize();
+    const resizeObserver = new ResizeObserver(resizeMap);
+    resizeObserver.observe(containerRef.current);
+    const trackingSheet = document.querySelector<HTMLElement>(".side-panel");
+    if (trackingSheet) resizeObserver.observe(trackingSheet);
+    window.addEventListener("resize", resizeMap);
+    window.visualViewport?.addEventListener("resize", resizeMap);
 
     const handleRoadClick = (event: MapLayerMouseEvent) => {
       event.preventDefault();
@@ -591,6 +624,7 @@ export default function CityMap({
         map.once("idle", bindLayers);
         return;
       }
+      styleInitializedRef.current = true;
       addLayers(map, trafficTilesVisibleRef.current);
       for (const layer of ["traffic-free", "traffic-moderate", "traffic-heavy", "traffic-blocked"]) {
         map.off("click", layer, handleRoadClick);
@@ -611,13 +645,23 @@ export default function CityMap({
     map.on("movestart", handleManualCameraMove);
     map.on("error", (event: ErrorEvent) => {
       const message = event.error?.message;
+      console.error("[MapLibre] map or tile error", event.error ?? event);
       if (message) {
-        setMapError(message);
-        setMapReady(true);
+        const primaryStyleFailure = /openfreemap\.org/i.test(message);
+        if ((!styleInitializedRef.current || primaryStyleFailure) && !fallbackAppliedRef.current) {
+          fallbackAppliedRef.current = true;
+          setMapError("Primary map style is unavailable. Loading the OpenStreetMap fallback.");
+          map.setStyle(FALLBACK_RASTER_STYLE);
+        } else {
+          setMapError(message);
+        }
       }
     });
     return () => {
       window.clearTimeout(loadWatchdog);
+      resizeObserver.disconnect();
+      window.removeEventListener("resize", resizeMap);
+      window.visualViewport?.removeEventListener("resize", resizeMap);
       if (animationFrameRef.current !== null) {
         window.cancelAnimationFrame(animationFrameRef.current);
         animationFrameRef.current = null;
@@ -849,6 +893,8 @@ export default function CityMap({
     markersRef.current.forEach((marker) => marker.remove());
     markersRef.current.clear();
     unitAnimationsRef.current.clear();
+    styleInitializedRef.current = false;
+    fallbackAppliedRef.current = false;
     map.setStyle(styleUrl);
     appliedStyleRef.current = styleMode;
     setMapReady(false);
